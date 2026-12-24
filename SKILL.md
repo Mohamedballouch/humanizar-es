@@ -2,7 +2,7 @@
 name: humanize-research
 description: Rewrites AI-generated text and research papers (English or Spanish) so AI detectors read it as human, saying exactly the same thing: every figure, citation and quotation kept. A local base model without chat training (Qwen3-4B-Base + HIP, llama.cpp) rewrites each paragraph; scripts guard fidelity (concepts, figures, quotes, references, links, LaTeX placeholders), rebuild the rhythm (join.py --pauses 2), flag AI tells (tells.py) and select candidates for what a detector still flags. Measured at 0% in Grammarly, 0% in ZeroGPT and 0% AI in GPTZero on a test essay. Takes text, Markdown, LaTeX papers, Word theses and reports (.docx) and PDF (convert.py). Use when asked to "humanize" text or a paper, "make it not detectable as AI", "pass Grammarly/GPTZero/Turnitin", "remove AI tells", or in Spanish "humaniza este texto", "que no lo detecte el detector de IA".
 metadata:
-  version: "5.9.0"
+  version: "5.10.0"
   languages: en, es
   evidence: references/evidence.md
 ---
@@ -98,7 +98,16 @@ two or three days | 2 or 3 days
 commut*
 ```
 
-To start: `python3 <skill>/scripts/check.py 00-original.txt --list`
+To start: `python3 <skill>/scripts/check.py 00-original.txt --list`. It lists names and
+terms of art whole («Deep Q-Learning», «COVID-19»), hyphenated terms («decision-making») and
+acronyms, and names the words split by a hyphen and a space («non- emergency», a PDF's line
+break): ask the user whether to join those in the original before going on.
+
+**Leave out ordinary words** («framework», «improve», «maintain»): the model rightly puts
+synonyms for them, and a try that says «approach» for «framework» is refused, so a paragraph
+can stay as the original for nothing (a real abstract did, in every try). If such a word
+matters, list the synonyms that keep the meaning with `|`. Keep the hedges a claim rests on
+(«expect*» for «is expected to»): a real try turned it into «will reduce».
 
 ## Rewrite with the base model
 
@@ -219,7 +228,10 @@ python3 <skill>/scripts/rewrite.py 00-original.txt -o 01-rewritten.txt --concept
 
 At the end it reports which paragraphs it left as the original and the concept they kept
 losing (check its spelling in `concepts.txt`), and which ones copied long stretches of the
-original in every try. Rerun only those paragraphs, with more `--tries`. A **long
+original in every try. What each refused try wrote is saved in `01-rewritten.txt.refused.md`:
+read it to tell a concept really lost (a hedge dropped, «effectiveness» turned into
+«efficiency») from an ordinary word the model put a faithful synonym for, and change the
+concepts file, not the text; never paste a refused try in. Rerun only those paragraphs, with more `--tries`. A **long
 paragraph** (over 150 words, like an abstract) that fails every try is redone on its own in
 runs of whole sentences, each guarded, and put back as **one** paragraph; for a shorter one
 that keeps losing terms, `--only 3 --max-words 100` does the same. A try that adds markup
@@ -269,7 +281,8 @@ python3 <skill>/scripts/review.py 00-original.txt 01-rewritten.txt --concepts co
 
 It puts each sentence of the original beside what the rewrite made of it (merges, splits,
 drops and additions included) and flags the pairs where meaning most often changes: a
-figure lost or added, a negation added («made after» -> «generated without having seen»),
+figure lost or added, a negation added («made after» -> «generated without having seen»;
+phrases that negate nothing, «not only», «X, if not Y», «no solo», are not counted),
 a claim made firmer (a hedge like «may» dropped, «significant» or «demonstrates» added), a
 concept or an acronym's definition missing, a sentence dropped or added, a pair with
 little in common, a pair copied word for word. On four real runs of a journal abstract it
@@ -330,7 +343,9 @@ For an abstract or any paragraph over ~150 words, add `--words-per-period 55`: `
 alone gave a 300-word abstract a 150-word sentence (not measured against detectors).
 `--pauses 2` leaves two or three periods per paragraph, in blocks of
 uneven length, cutting first where a sentence already opens with «Sin embargo», «Por
-ejemplo», «Segundo»… and joining the rest with «y» or «;». Then you may swap the «y» or «;»
+ejemplo», «Segundo»… and joining the rest with «y» or «;» (always «;» before a sentence
+that opens with a subordinate clause or an introductory phrase: «While…», «Aunque…», «In
+this paper, …»). Then you may swap the «y» or «;»
 of a join for a logical connector («sin embargo», «por eso», «así», «es decir», «en
 cambio») **only where the relation is plain**, one or two words per swap. Measured on a
 1,990-word essay: **0% and 0% in Grammarly** with 12 such swaps. Every block keeps at least

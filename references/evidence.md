@@ -241,6 +241,36 @@ paragraph is one to regenerate. Reading found two more: «in manufacturing other
 lines"` put it back, its bold kept) and «as the reward» dropped after the formula, which no
 check sees.
 
+## 2h. A second journal abstract with the real model (December 24): concepts, refused tries, joins
+
+One English abstract, 169 words in one paragraph, no figures, 31 concepts at first.
+Qwen3-4B-Base Q8_0 + HIP through llama-server, on llama.cpp built from source with
+`install_model.py --build-llama`, 4 CPU cores. **No detector was run: these rows are about
+what the pipeline keeps, loses and reads like.**
+
+| Run | What happened |
+|---|---|
+| 1 (5.9.0, 31 concepts) | 0 of 2 whole tries, then 2 parts: part 1 kept as the original (every try lost «framework» or «improv*»), part 2 rewritten. 196 s, after 111 s of loading the model cold |
+| 2, part 1 again without «framework», «improv*» and «maintain*» (28 concepts) | passed at try 6: «framework» came back as «approach», «improving resilience» as «enhancing resilience» |
+| 3 (5.10.0, the 31 concepts, `--max-words 100`) | part 2 kept as the original, and the new `.refused.md` showed why: «is expected to reduce» -> «which will reduce» (a hedge lost), «if not improving» dropped, «effectiveness» -> «operational efficiency», «decision-making model» -> «decision model». 2 min 9 s |
+
+After run 2 every check passed. Reading found «popular» -> «importance», «still unexplored»
+-> «unexplored» and two dropped articles: four fixes of one word with `fix.py`. The review
+flagged one pair, wrongly: «maintaining, if not improving,» -> «maintain or improve» as a
+lost «not improving». `join.py --pauses 2` wrote «… of the power grid and while its
+application …» and «… is still unexplored and in this paper, a … approach is proposed», and
+«… formulated as a Markov Decision Process (MDP) model and a case study … is conducted»,
+which reads as if the case study were part of the model (one swap to «;»). Final, with
+5.10.0's joins: 3 sentences of 84, 60 and 44 words, 169 -> 187 words, every check passed.
+
+What it changed (5.10.0): the refused tries of a paragraph kept as the original are saved;
+«not only», «X, if not Y», «whether or not» and «no solo» are not negations; «expected to»
+is a hedge; a sentence that opens with a subordinate clause or an introductory phrase joins
+with «;»; and `check.py --list` keeps «Deep Q-Learning» whole (it gave «Double Deep», «Deep»
+and «Learning»), lists hyphenated terms and names «non- emergency», a word a PDF's line
+break split. Run 1 also showed that ordinary words in the concepts file cost a whole part:
+SKILL.md now says to leave them out.
+
 ## 3. Why a base model
 
 Xu et al. (2026), *Base Models Look Human To AI Detectors*

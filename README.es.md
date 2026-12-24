@@ -302,7 +302,11 @@ llama-completion como antes.
 A mano, sin agente: en Windows escribe `python` donde dice `python3`.
 
 **1. Anota lo que no se puede perder** en `concepts.txt`: nombres propios completos,
-cifras, términos. Uno por línea, variantes con `|`, `*` para prefijos.
+cifras, términos. Uno por línea, variantes con `|`, `*` para prefijos. `python3
+scripts/check.py mi-texto.txt --list` da un punto de partida y nombra las palabras que el
+salto de línea de un PDF partió («non- emergency»). Deja fuera las palabras corrientes
+(«marco», «mejorar»): el modelo pone sinónimos con razón, y cada intento que lo hace se
+rechaza.
 
 ```text
 Aristóteles
@@ -315,6 +319,10 @@ autorregula*
 ```bash
 python3 scripts/rewrite.py mi-texto.txt -o reescrito.txt --concepts concepts.txt
 ```
+
+Un párrafo que queda como el original porque se rechazaron todos sus intentos los tiene en
+`reescrito.txt.refused.md`, cada uno con el motivo: un concepto perdido de verdad, o una
+palabra corriente a la que el modelo puso un sinónimo, que sobra en `concepts.txt`.
 
 **3. Revisa y corrige de una a tres palabras como máximo.** Si hace falta más, regenera
 ese párrafo:
@@ -481,7 +489,7 @@ No. Cambia quién escribió las oraciones y su ritmo, no la ortografía.
 Tres de los cuatro ensayos llegaron a 0% en Grammarly, y el más reciente pasa Grammarly,
 GPTZero y ZeroGPT a la vez. Lo que puede ser determinista lo es (la unión usa una semilla
 fija; ZeroGPT da el mismo número al mismo texto), la salida que copia el original se
-rechaza, y 184 pruebas corren en cada cambio en Ubuntu, macOS y Windows. Los detectores
+rechaza, y 190 pruebas corren en cada cambio en Ubuntu, macOS y Windows. Los detectores
 cambian con el tiempo; por eso cada sesión lleva controles.
 
 **¿La selección manda mi texto a algún lado?**
@@ -538,7 +546,7 @@ humanizar-es/
 │   └── join.py              etapa 3: reconstruye el ritmo de cada párrafo
 ├── examples/                ejemplos completos en español y en inglés
 ├── references/              todas las mediciones y cómo medir
-└── tests/                   184 pruebas en Ubuntu, macOS y Windows (sin red ni modelo)
+└── tests/                   190 pruebas en Ubuntu, macOS y Windows (sin red ni modelo)
 ```
 
 Los nombres viejos de los scripts (`hip.py`, `unir.py`, `verificar_fidelidad.py`,

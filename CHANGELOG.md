@@ -1,5 +1,36 @@
 # Changelog
 
+## 5.10.0 — December 24, 2026
+
+**What a second journal abstract showed: concepts too strict, a negation that negated
+nothing, and joins that read badly** (references/evidence.md §2h).
+
+- **Refused tries are saved.** When every try of a paragraph or a part is refused and the
+  original is kept, `rewrite.py` writes what each try said, and why it was refused, to
+  `<output>.refused.md`, and its warning names the file. On the abstract, part 1 stayed as
+  the original in every try for «framework» and «improv*»: the tries had «approach» and
+  «enhancing», faithful synonyms, and nothing showed it. In another run the file showed the
+  guard right: «is expected to reduce» -> «which will reduce», «if not improving» dropped.
+  A full run with nothing refused removes it.
+- **Phrases that negate nothing are not negations**: «not only» (and «not just», «not
+  merely»), «X, if not Y», «whether or not», «no solo». The review flagged «maintaining, if
+  not improving,» -> «maintain or improve» as a lost «not improving», and a candidate that
+  drops «not only… but also», a stock tell, was ranked down for a lost negation. A
+  conditional «if not treated, …» still counts.
+- **«expected to» is a hedge** (and «anticipated to», «se espera», «se prevé»,
+  «previsiblemente»): a version that drops it makes a firmer claim, in `check.py`,
+  `review.py` and the candidates' flags.
+- **`join.py --pauses`: a sentence that opens with a subordinate clause or an introductory
+  phrase joins with «;»**, never «and» or «y»: «…; while its application…», «…; in this
+  paper, a…». The other joins draw from the same rotation as before.
+- **`check.py --list`** keeps terms of art whole («Deep Q-Learning», «COVID-19»; it gave
+  «Double Deep», «Deep» and «Learning»), lists hyphenated terms («decision-making»), no
+  longer offers the last word as a variant of a term the text defines with an acronym
+  («Process» for «Markov Decision Process (MDP)») or of a hyphenated one, and names words
+  split by a hyphen and a space («non- emergency», a PDF's line break).
+- **SKILL.md**: leave ordinary words out of the concepts file and keep the hedges a claim
+  rests on; read the refused tries before changing anything; the «;» rule of the joins.
+
 ## 5.9.0 — December 24, 2026
 
 **Installing where there is no brew and the network is filtered: Linux servers, containers

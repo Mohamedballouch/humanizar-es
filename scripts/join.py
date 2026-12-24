@@ -94,6 +94,19 @@ ENUMERATORS = {"Primero,", "Segundo,", "Tercero,", "En primer lugar,", "En segun
                "Firstly,", "Secondly,", "Thirdly,", "Finally,", "Lastly,"}
 # Plain joins inside a block rotate among connectors that never change the meaning.
 NEUTRAL = {"es": (" y ", "; ", " y "), "en": (" and ", "; ", " and ")}
+# A sentence that opens with a subordinate clause or with an introductory phrase and its
+# comma joins with «;», never «and»: a real run wrote «… of the power grid and while its
+# application …» and «… is still unexplored and in this paper, a … approach is proposed».
+CLAUSE_FIRST = {
+    "en": re.compile(r"(?:While|Although|Though|Even though|Whereas|Because|Since|If|When|"
+                     r"Whenever|Unless|Once|As|After|Before|Until)\s"
+                     r"|(?:In|On|At|For|By|Through|With|Without|Under|Over|During|From|Within|"
+                     r"Across|Among|Despite|Beyond|Unlike|According to|Based on|To)\s[^,.;]{0,40},"),
+    "es": re.compile(r"(?:Aunque|Mientras|Si bien|Si|Cuando|Porque|Ya que|Puesto que|Dado que|"
+                     r"Pese a que|A pesar de que|Aun cuando)\s"
+                     r"|(?:En|Con|Para|Por|Sin|Tras|Durante|Desde|Según|Entre|Ante|Bajo|Mediante|"
+                     r"Como|A)\s[^,.;]{0,40},"),
+}
 
 
 def opener(s, lang):
@@ -272,6 +285,8 @@ def join_with_pauses(paragraph, proper, pauses, rnd, doubtful=None, lang="es"):
                 glue = "; "
             else:
                 glue = NEUTRAL[lang][rnd.randrange(len(NEUTRAL[lang]))]
+                if CLAUSE_FIRST[lang].match(s):
+                    glue = "; "
             if keeps_capital(w, proper):
                 nxt = s
             else:

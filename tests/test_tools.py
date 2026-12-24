@@ -207,6 +207,56 @@ class Check(unittest.TestCase):
         self.assertIn("not the", check.negations("This is not the answer."))
         self.assertIn("never again", check.negations("It will never again happen."))
 
+    def test_the_automatic_list_keeps_terms_of_art_whole(self):
+        """A real abstract's list gave «Double Deep», «Deep» and «Learning», missed «Deep
+        Q-Learning», and offered «Process» as a variant of «Markov Decision Process»."""
+        text = ("We employ a Deep Reinforcement Learning (DRL) approach, using Deep Q-Learning "
+                "and Double Deep Q-Learning to estimate the value function of the decision-making "
+                "model, formulated as a Markov Decision Process (MDP). As Immanuel Kant wrote, "
+                "it is a well-known non-emergency case.")
+        found = dict(check.extract_concepts(text))
+        for term in ("Deep Q-Learning", "Double Deep Q-Learning", "decision-making",
+                     "non-emergency"):
+            self.assertIn(term, found)
+        for fragment in ("Deep", "Learning", "Double Deep", "well-known"):
+            self.assertNotIn(fragment, found)
+        self.assertEqual(found["Markov Decision Process"], ["Markov Decision Process"])
+        self.assertEqual(found["Deep Q-Learning"], ["Deep Q-Learning"])
+        self.assertEqual(found["Immanuel Kant"], ["Immanuel Kant", "Kant"])  # a name keeps it
+
+    def test_words_split_by_a_pdf_line_break_are_found(self):
+        text = "It allows non- emergency processes and short- and long-term plans; pre- o postoperatorio."
+        self.assertEqual(check.broken_hyphens(text), ["non- emergency"])
+        with tempfile.TemporaryDirectory() as tmp:
+            src = os.path.join(tmp, "a.txt")
+            with open(src, "w", encoding="utf-8") as fh:
+                fh.write(text + "\n")
+            r = run(sys.executable, script("check.py"), src, "--list")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn("«non- emergency»", r.stdout)
+
+    def test_dropping_expected_to_is_a_firmer_claim(self):
+        """A real try turned «is expected to reduce production costs» into «will reduce»."""
+        self.assertEqual(check.claim_changes("This strategy is expected to reduce costs.",
+                                             "This strategy will reduce costs."),
+                         (["expected to"], []))
+        self.assertEqual(check.claim_changes("Se espera que reduzca los costes.",
+                                             "Reducirá los costes."), (["se espera"], []))
+        self.assertEqual(check.claim_changes("It is expected to reduce costs.",
+                                             "It is expected to cut costs."), ([], []))
+
+    def test_phrases_that_negate_nothing_are_not_negations(self):
+        """«maintaining, if not improving,» became «maintain or improve» in a real run, and
+        the review flagged a lost «not improving»."""
+        self.assertEqual(check.negations("It cuts costs while maintaining, if not improving, "
+                                         "effectiveness."), {})
+        self.assertEqual(check.negations("It is not only cheap but also fast."), {})
+        self.assertEqual(check.negations("Whether or not they agree, it holds."), {})
+        self.assertEqual(check.negations("No sólo reduce costes, sino también tiempo."), {})
+        # the real ones stay: a conditional «if not», a plain «not»
+        self.assertEqual(check.negations("If not treated, it fails."), {"not treated": 1})
+        self.assertEqual(check.negations("It is not improving."), {"not improving": 1})
+
     def test_ignores_accents_and_unicode_form(self):
         nfd_text = unicodedata.normalize("NFD", "La Crítica de la razón pura de Kant")
         self.assertTrue(check.pattern("critica de la razon pura").search(check.norm(nfd_text)))
@@ -320,6 +370,24 @@ class Check(unittest.TestCase):
 
 
 class Join(unittest.TestCase):
+    def test_a_sentence_that_opens_with_a_clause_joins_with_a_semicolon(self):
+        """A real run joined «… of the power grid and while its application …» and «… still
+        unexplored and in this paper, a … approach is proposed»."""
+        import random
+        en = join.join_with_pauses(
+            "The grid failed. While the plant ran on solar power, the line kept working. "
+            "In this paper, a framework is proposed. If prices rise, demand falls.",
+            set(), 0, random.Random(7), lang="en")
+        self.assertIn("failed; while the plant", en)
+        self.assertIn("working; in this paper, a framework", en)
+        self.assertIn("proposed; if prices rise", en)
+        es = join.join_with_pauses(
+            "La red falló. Aunque la planta funcionó con energía solar, la línea siguió. "
+            "En este trabajo, se propone un marco. Los costes bajaron.",
+            set(), 0, random.Random(7), lang="es")
+        self.assertIn("falló; aunque la planta", es)
+        self.assertIn("siguió; en este trabajo, se propone", es)
+
     def test_joins_with_y_and_respects_names(self):
         t = ("Goku entrena todos los días. La serie lo muestra sin prisa. "
              "Vegeta lo observa de lejos. Pero nunca lo admite.\n")
@@ -549,6 +617,44 @@ class Join(unittest.TestCase):
 
 
 class Rewrite(unittest.TestCase):
+    def test_refused_tries_are_saved_when_the_original_is_kept(self):
+        """A real run kept part of an abstract as the original: every try had put «approach»
+        for «framework», a concept too strict, and nothing showed it. The refused tries are
+        saved next to the output, and a full run with nothing refused removes them."""
+        with tempfile.TemporaryDirectory() as tmp:
+            for f in (rewrite.BASE, rewrite.ADAPTER):
+                open(os.path.join(tmp, f), "w").close()
+            fake = os.path.join(tmp, "fake.py")
+            with open(fake, "w", encoding="utf-8") as fh:
+                fh.write("import sys\nsys.stdout.write(' proposes an approach for the optimal "
+                         "control of plants and of their power supply.\\n</target_text>')\n")
+            src = os.path.join(tmp, "in.txt")
+            with open(src, "w", encoding="utf-8") as fh:
+                fh.write("This study introduces a framework for the optimal control of plants "
+                         "and their power.\n")
+            concepts = os.path.join(tmp, "c.txt")
+            with open(concepts, "w", encoding="utf-8") as fh:
+                fh.write("framework\n")
+            out = os.path.join(tmp, "o.txt")
+            env = dict(os.environ, HUMANIZE_MODEL_DIR=tmp, HUMANIZE_LLAMA=fake)
+            env.pop("HUMANIZE_SERVER", None)
+            r = run(sys.executable, script("rewrite.py"), src, "-o", out, "--tries", "2",
+                    "--concepts", concepts, env=env)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn(out + ".refused.md", r.stdout)
+            sheet = read(out + ".refused.md")
+            self.assertIn("**original:** This study introduces a framework", sheet)
+            self.assertIn("**try 2, refused (lost `framework`):** This study proposes an approach",
+                          sheet)
+            with open(concepts, "w", encoding="utf-8") as fh:
+                fh.write("framework | approach\n")
+            r = run(sys.executable, script("rewrite.py"), src, "-o", out, "--tries", "2",
+                    "--concepts", concepts, env=env)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertNotIn("refused.md", r.stdout)
+            self.assertFalse(os.path.exists(out + ".refused.md"))
+            self.assertIn("an approach", read(out))
+
     def test_prompt_with_spanish_lead(self):
         prompt, lead = rewrite.build_prompt("El turismo en la sierra crece.")
         self.assertEqual(lead, "El turismo")

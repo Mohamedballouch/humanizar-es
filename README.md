@@ -298,7 +298,10 @@ or stops, the tries run llama-completion as before.
 By hand, without an agent: on Windows, type `python` where it says `python3`.
 
 **1. List what must not be lost** in `concepts.txt`: full proper names, figures, terms.
-One per line, variants with `|`, `*` for prefixes.
+One per line, variants with `|`, `*` for prefixes. `python3 scripts/check.py my-text.txt
+--list` gives a start, and names words a PDF's line break split («non- emergency»). Leave
+out ordinary words («framework», «improve»): the model rightly puts synonyms for them, and
+each try that does is refused.
 
 ```text
 Aristotle
@@ -311,6 +314,10 @@ self-regulat*
 ```bash
 python3 scripts/rewrite.py my-text.txt -o rewritten.txt --concepts concepts.txt
 ```
+
+A paragraph left as the original because every try was refused has its tries in
+`rewritten.txt.refused.md`, each with the reason: a concept really lost, or an ordinary
+word the model put a synonym for, which belongs out of `concepts.txt`.
 
 **3. Check, and fix one to three words at most.** For anything bigger, regenerate that
 paragraph:
@@ -481,7 +488,7 @@ No. It changes who wrote the sentences and their rhythm, not the spelling.
 Three of four essays reached 0% in Grammarly, and the latest one passes Grammarly, GPTZero
 and ZeroGPT at once. The pieces that can be deterministic are (the joining is seeded;
 ZeroGPT gives the same score for the same text), output that copies the original is
-refused, and 184 tests run on every change on Ubuntu, macOS and Windows. Detectors drift
+refused, and 190 tests run on every change on Ubuntu, macOS and Windows. Detectors drift
 over time, which is why every session carries controls.
 
 **Does the selection step send my text anywhere?**
@@ -537,7 +544,7 @@ humanizar-es/
 │   └── join.py              stage 3: rebuild the rhythm of each paragraph
 ├── examples/                worked examples in Spanish and English
 ├── references/              every measurement, and how to measure
-└── tests/                   184 tests on Ubuntu, macOS and Windows (no network, no model)
+└── tests/                   190 tests on Ubuntu, macOS and Windows (no network, no model)
 ```
 
 The old script names (`hip.py`, `unir.py`, `verificar_fidelidad.py`, `instalar_hip.py`)

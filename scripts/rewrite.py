@@ -839,12 +839,22 @@ def one_try(p, args, concepts, lang, lead=None):
     return problem, share, text, (plain_p, plain_r)
 
 
+class Lost(collections.Counter):
+    """The problems of the refused tries of one paragraph or item, with what each try
+    wrote: when every try is refused, the user can see whether the model lost a concept or
+    put a faithful synonym for an ordinary word («framework» -> «approach» in a real run)."""
+
+    def __init__(self, *args, **kw):
+        super().__init__(*args, **kw)
+        self.tries = []
+
+
 def rewrite_unit(p, args, concepts, lang, lead=None):
     """One paragraph or list item through its tries: (text, tries used, fallback, lost).
     fallback is the soft problem of a kept try that was not clean (None if it was);
     lost counts the problems of the tries when the original had to be kept. --lead is
     for paragraphs: every item of a list opening with the same words would be a tell."""
-    soft, lost = [], collections.Counter()
+    soft, lost = [], Lost()
     for n in range(1, args.tries + 1):
         problem, share, text, plain = one_try(p, args, concepts, lang, lead)
         if problem is None:
@@ -857,6 +867,7 @@ def rewrite_unit(p, args, concepts, lang, lead=None):
             soft.append((SOFT.index(problem), metric, text, problem))
         else:
             lost[problem] += 1
+            lost.tries.append((problem, plain[1] if plain else None))
     if soft:
         _, _, r, problem = min(soft, key=lambda c: (c[0], c[1]))
         return r, args.tries, problem, lost
@@ -882,6 +893,27 @@ def note(report, label, p, text, fallback, lost, lang, fmt="text"):
     elif text == p:
         why = ", ".join(c for c, _ in lost.most_common(2)) or "the model gave it back unchanged"
         report["untouched"].append(f"{label} ({why})")
+        if getattr(lost, "tries", None):
+            original = latex.plain(p) if fmt == "latex" else p
+            report.setdefault("refused", []).append((label, original, lost.tries))
+
+
+def write_refused(path, output, refused):
+    """What the model wrote in each refused try of the paragraphs kept as the original."""
+    lines = [f"# Refused tries: {os.path.basename(output)}", "",
+             "Every try of these was refused, so the original was kept. Read what the model "
+             "wrote: a concept it replaced with a faithful synonym («framework» -> «approach») "
+             "is too strict for the concepts file (add the synonym with | or drop the word); "
+             "one it really lost is the guard doing its job. Never paste a refused try in: "
+             "redo the paragraph with --only (and --part).", ""]
+    for label, original, tries in refused:
+        lines += [f"## {label}", "", f"- **original:** {original}"]
+        for n, (problem, text) in enumerate(tries, 1):
+            why = problem if problem.startswith("(") else f"(lost `{problem}`)"
+            lines.append(f"- **try {n}, refused {why}:** {text or '(nothing to show)'}")
+        lines.append("")
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write("\n".join(lines))
 
 
 SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9ÁÉÍÓÚÑ¿¡«\"“(\\])")
@@ -1143,10 +1175,19 @@ def run_paragraphs(args, frame, paragraphs, kept, only, concepts, lang):
               "joined and inside the whole text, then adopt one with --take N=FILE.")
         return 0
     print(f"\nWritten: {args.output}")
+    refused = args.output + ".refused.md"
+    if report.get("refused"):
+        write_refused(refused, args.output, report["refused"])
+    elif only is None and os.path.isfile(refused):  # a full run with nothing refused
+        os.remove(refused)
     if report["untouched"]:
         print("WARNING: kept as the original, why in brackets: " + "; ".join(report["untouched"])
-              + ". A concept named there: check its spelling in the concepts file. Otherwise, "
-              "redo it with --only and more --tries.")
+              + ". A concept named there: check its spelling in the concepts file"
+              + (f", and read what the refused tries wrote in {refused}: a faithful synonym "
+                 "for an ordinary word («framework» -> «approach») means that word is too "
+                 "strict for the concepts file (add the synonym with | or drop it)"
+                 if report.get("refused") else "")
+              + ". Otherwise, redo it with --only and more --tries.")
     if report["copied"]:
         print("WARNING: every try copied long stretches of the original; the least copied one "
               "was kept: " + "; ".join(report["copied"]) + ". Redo them with --only and more "

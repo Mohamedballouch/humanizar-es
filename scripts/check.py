@@ -57,8 +57,10 @@ NEGATIONS = (r"no|ni|nunca|jamas|tampoco|sin|nadie|nada|ningun|ninguna|ninguno|"
 # How strongly a paper states a claim. A rewrite that drops «may» or «suggests», or adds
 # «significant» or «demonstrates», changes what the authors claim even when every figure and
 # term survives: a real run turned «neither superiority nor equivalence is established» into
-# «no significant difference», and a cleanup turned «addressing» into «solved».
+# «no significant difference», and a cleanup turned «addressing» into «solved». A real try
+# turned «this strategy is expected to reduce production costs» into «… which will reduce».
 HEDGES = re.compile(r"(?<!\w)(?:may|might|could|possibl[ey]|perhaps|maybe|likely|probabl[ey]|potentially|"
+                    r"expect(?:s|ed)?\s+to|anticipated\s+to|se\s+espera|se\s+preve|previsiblemente|"
                     r"suggest(?:s|ed|ing)?|indicat(?:e|es|ed|ing)|appears?|appeared|seems?|seemed|"
                     r"tends?|tended|partly|partially|approximately|roughly|preliminary|"
                     r"puede[n]?|podria[n]?|posiblemente|probablemente|quiza[s]?|sugiere[n]?|"
@@ -191,10 +193,16 @@ def load_concepts(path):
     return concepts
 
 
+# Hyphenated words too common to be terms of a text.
+HYPHEN_COMMON = {"well-known", "so-called", "long-term", "short-term", "up-to-date", "e-mail",
+                 "follow-up", "built-in", "one-to-one"}
+
+
 def extract_concepts(text):
     """Extracts candidates for untouchable content. It is a heuristic: review the
     list with --list and, for serious work, pass a file with --concepts."""
     found = {}
+    defined = {norm(long_form) for long_form, _ in definitions(text)}
 
     def add(t, alternatives=()):
         t = t.strip(" .,;:«»\"'()")
@@ -209,7 +217,8 @@ def extract_concepts(text):
     #    The word that opens a sentence is dropped because its capital may be only
     #    positional: a name that ONLY appears at the start of a sentence is not
     #    detected. That is why the automatic list is just a starting point.
-    capital = r"[A-ZÁÉÍÓÚÑÜ][\wáéíóúñü]+"
+    #    A capital joins its hyphenated parts: «Q-Learning», «COVID-19», «GPT-4».
+    capital = r"[A-ZÁÉÍÓÚÑÜ](?:[\wáéíóúñü]+(?:-[\wáéíóúñü]+)*|(?:-[\wáéíóúñü]+)+)"
     joiner = r"(?:\s+(?:de|del|la|las|los|y|of|the)\s+|\s+)"
     for m in re.finditer(rf"{capital}(?:{joiner}{capital})*", text):
         start = m.start()
@@ -221,9 +230,18 @@ def extract_concepts(text):
             while words and norm(words[0]) in NOT_PROPER:
                 words = words[1:]
         if words and norm(words[0]) not in NOT_PROPER:
-            # "Immanuel Kant" also counts as "Kant" in the variant
-            alt = [words[-1]] if len(words) > 1 and words[-1][0].isupper() else []
-            add(" ".join(words), alt)
+            # "Immanuel Kant" also counts as "Kant" in the variant; a term of art does not:
+            # «Deep Q-Learning» is not «Q-Learning», nor «Markov Decision Process (MDP)»
+            # «Process».
+            name = " ".join(words)
+            alt = ([words[-1]] if 1 < len(words) <= 3 and words[-1][0].isupper()
+                   and "-" not in name and norm(name) not in defined else [])
+            add(name, alt)
+
+    # 1b. hyphenated terms («decision-making», «non-emergency», «on-site»)
+    for m in re.finditer(r"(?<![\w-])[a-záéíóúñü]+(?:-[a-záéíóúñü]+)+(?![\w-])", text):
+        if norm(m.group(0)) not in HYPHEN_COMMON:
+            add(m.group(0))
 
     # 2. figures, percentages and dates
     for m in re.finditer(r"\d+(?:[.,]\d+)*\s*%?", text):
@@ -236,13 +254,35 @@ def extract_concepts(text):
     return [(v[0], v) for v in found.values()]
 
 
+# Phrases with a negation word that negate nothing: «not only X but also Y» adds, «X, if
+# not Y» says «X or even Y», «whether or not» covers both. A real run turned «maintaining,
+# if not improving,» into «maintain or improve» and the review flagged a lost «not
+# improving»; and a rewrite that drops «not only… but also», a stock tell, was flagged too.
+# A conditional «if not» («if not treated, …») has no comma before it and still counts.
+NOT_NEGATING = re.compile(r"(?<!\w)(?:not\s+(?:only|just|merely|simply|least)|whether\s+or\s+not"
+                          r"|no\s+(?:solo|solamente|unicamente))(?!\w)"
+                          r"|,\s*if\s+not(?=\s+\w)")
+
+
+# «non- emergency»: a hyphen and a space inside a word, as a line break in a PDF leaves it
+# (a real abstract was pasted that way). Not a suspended hyphen: «short- and long-term».
+BROKEN_HYPHEN = re.compile(r"(?<![\w-])\w+- (?!(?:and|or|nor|to|y|e|o|u|ni)\b)[a-záéíóúñü]\w*")
+
+
+def broken_hyphens(text):
+    """The words of the text split by a hyphen and a space («non- emergency»)."""
+    return list(dict.fromkeys(m.group(0) for m in BROKEN_HYPHEN.finditer(text)))
+
+
 def negations(text):
     """Normalized 'negation + next word' pairs of the text, with how often each appears:
     a negation lost in one sentence is not hidden by the same pair in another. Quotes and
     parentheses are ignored ('no «contradiccion»' counts as 'no contradiccion'), and
-    English contractions count as 'not' ("doesn't apply" = "does not apply")."""
+    English contractions count as 'not' ("doesn't apply" = "does not apply"). Phrases
+    that negate nothing (NOT_NEGATING) are left out."""
     clean = re.sub(r"n['’]t(?!\w)", " not", norm(text))
     clean = re.sub(r"[«»\"“”‘’()\[\]]", " ", clean)
+    clean = NOT_NEGATING.sub(" ", clean)
     return collections.Counter(
         f"{a} {b}"
         for a, b in re.findall(rf"(?<!\w)({NEGATIONS})\s+(\w+)", clean)
@@ -471,6 +511,11 @@ def main():
         for name, variants in concepts:
             extra = f"   (or: {', '.join(variants[1:])})" if len(variants) > 1 else ""
             print(f"  - {name}{extra}")
+        broken = broken_hyphens(texts[args.original])
+        if broken:
+            print("\nWords split by a hyphen and a space, as a line break in a PDF leaves them: "
+                  + ", ".join(f"«{b}»" for b in broken) + ". If each is one word, ask the user "
+                  "whether to join it in the original before rewriting.")
         return 0
 
     if not concepts:
