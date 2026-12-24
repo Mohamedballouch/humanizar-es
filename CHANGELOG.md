@@ -1,5 +1,32 @@
 # Changelog
 
+## 5.9.0 — December 24, 2026
+
+**Installing where there is no brew and the network is filtered: Linux servers, containers
+and cloud sessions.**
+
+- **`install_model.py --build-llama`** clones llama.cpp and builds `llama-completion` and
+  `llama-server` for the CPU from source into the model folder
+  (`~/.cache/humanizar-es/hip/llama.cpp`), where `rewrite.py` finds them after the PATH and
+  winget's folder. It needs git, cmake and a C++ compiler and says which are missing;
+  `--llama-ref v1.2.0` pins a version, and git's and cmake's output goes to a log whose end
+  is printed if a step fails. Found in a cloud session: Linux without Homebrew, where the
+  installer's only advice was `brew install llama.cpp`. Measured there on 4 cores: 4.5
+  minutes and 385 MB, clone included.
+- **A connection the network refuses is not retried, and it is named.** The same session's
+  proxy refused huggingface.co with a 403: the installer printed «connection dropped» three
+  times and then «Check the connection and run it again», which pointed at the wrong fix.
+  Now a 403 or a 407 stops the download at once, naming the host that refused (followed
+  through the redirect: Hugging Face sends the file from a host under `hf.co`), the hosts to
+  allow, and the ways around it: `HF_ENDPOINT`, `HUMANIZE_BASE_MODEL`, or the file copied in
+  from another computer, checked by its sha256. A 403 from the proxy is put on the network;
+  one inside the connection, where a proxy that reads HTTPS answers too, may be the server's,
+  and is said so; a 407 asks for the proxy's login in `HTTPS_PROXY`. A dropped connection is
+  still retried.
+- **SKILL.md**, step 4: when to offer `--build-llama`, and what to tell the user when the
+  network refuses a host (the hosts, where to allow them, and not to stand in by rewriting
+  the text yourself). Both READMEs list the hosts the installer reaches.
+
 ## 5.8.0 — October 29, 2026
 
 **Theses and reports in Word, and what 12 logged real-model tries showed.**

@@ -151,14 +151,36 @@ def clean_output(lead, generated):
 
 
 HOW_TO_INSTALL_LLAMA = ("On macOS or Linux: brew install llama.cpp. On Windows: winget install "
-                        "llama.cpp and open a new terminal. If it is already installed in another "
-                        "folder, put its path in the HUMANIZE_LLAMA variable.")
+                        "llama.cpp and open a new terminal. Without brew or winget (a Linux server, "
+                        "a cloud session): python3 scripts/install_model.py --build-llama builds it "
+                        "from source (git, cmake and a C++ compiler; about 5 minutes on 4 cores). "
+                        "If it is already installed in another folder, put its path in the "
+                        "HUMANIZE_LLAMA variable.")
+
+
+def built_llama_dir(model_dir=None):
+    """Where install_model.py --build-llama clones and builds llama.cpp: inside the model
+    folder, so everything the skill downloads lives in one place."""
+    return os.path.join(model_dir or MODEL_DIR, "llama.cpp")
+
+
+def built_binary(name, model_dir=None):
+    """A tool of the llama.cpp built by --build-llama, or None: build/bin with make or Ninja,
+    build/bin/Release with Visual Studio."""
+    bin_dir = os.path.join(built_llama_dir(model_dir), "build", "bin")
+    for folder in (bin_dir, os.path.join(bin_dir, "Release")):
+        for exe in (name, name + ".exe"):
+            path = os.path.join(folder, exe)
+            if os.path.isfile(path):
+                return path
+    return None
 
 
 def llama_binary():
     """llama-completion (or llama-cli, in old versions). Looks in HUMANIZE_LLAMA (or the old
-    HUMANIZAR_LLAMA), in the PATH and, on Windows, in the winget folder, which does not
-    reach the PATH until another terminal is opened."""
+    HUMANIZAR_LLAMA), in the PATH, on Windows in the winget folder, which does not reach the
+    PATH until another terminal is opened, and last in the llama.cpp that
+    install_model.py --build-llama built in the model folder."""
     custom = os.environ.get("HUMANIZE_LLAMA") or os.environ.get("HUMANIZAR_LLAMA")
     if custom:
         return custom if os.path.isfile(custom) else None
@@ -171,7 +193,7 @@ def llama_binary():
             found = shutil.which(b, path=path)
             if found:
                 return found
-    return None
+    return built_binary("llama-completion")
 
 
 class LlamaError(RuntimeError):

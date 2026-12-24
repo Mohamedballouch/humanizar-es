@@ -2,7 +2,7 @@
 name: humanize-research
 description: Rewrites AI-generated text and research papers (English or Spanish) so AI detectors read it as human, saying exactly the same thing: every figure, citation and quotation kept. A local base model without chat training (Qwen3-4B-Base + HIP, llama.cpp) rewrites each paragraph; scripts guard fidelity (concepts, figures, quotes, references, links, LaTeX placeholders), rebuild the rhythm (join.py --pauses 2), flag AI tells (tells.py) and select candidates for what a detector still flags. Measured at 0% in Grammarly, 0% in ZeroGPT and 0% AI in GPTZero on a test essay. Takes text, Markdown, LaTeX papers, Word theses and reports (.docx) and PDF (convert.py). Use when asked to "humanize" text or a paper, "make it not detectable as AI", "pass Grammarly/GPTZero/Turnitin", "remove AI tells", or in Spanish "humaniza este texto", "que no lo detecte el detector de IA".
 metadata:
-  version: "5.8.0"
+  version: "5.9.0"
   languages: en, es
   evidence: references/evidence.md
 ---
@@ -144,7 +144,11 @@ fails here with its error; if something is missing, it says so.
 1. **llama.cpp**: if missing, macOS and Linux `brew install llama.cpp`; Windows
    `winget install llama.cpp`. On Windows `rewrite.py` also looks in winget's folder, so no
    new terminal is needed; if it lives elsewhere, `HUMANIZE_LLAMA` holds the path to the
-   `.exe`.
+   `.exe`. **Without brew or winget** (a Linux server, a cloud or sandboxed session),
+   `python3 <skill>/scripts/install_model.py --build-llama` clones llama.cpp and builds it
+   from source into the model folder, where `rewrite.py` finds it. It needs git, cmake and a
+   C++ compiler (it says which are missing) and takes about 5 minutes on 4 cores: ask
+   first, and run it in the background if your environment cuts long commands.
 2. **The model** (`Qwen3-4B-Base.Q8_0.gguf` and `hip-qwen3-4b-base.gguf`): if missing,
    **ask permission** (~4.6 GB) and let `install_model.py` download it. If the user already
    has Qwen3-4B-Base as a `.gguf` (any quantization), set `HUMANIZE_BASE_MODEL` to that file
@@ -153,8 +157,15 @@ fails here with its error; if something is missing, it says so.
    is converted first with llama.cpp's `convert_hf_to_gguf.py`. A bigger base model
    (Qwen3-8B-Base) needs its own adapter too: `HUMANIZE_BASE_MODEL` and `HUMANIZE_ADAPTER`
    (README, «A bigger model»); it is not measured, and the paper finds little gain over 4B. It needs network
-   access; if your environment blocks it, ask for approval or have the user run it in a
-   terminal. If the download is cut, run it again: it resumes.
+   access. If the download is cut, run it again: it resumes.
+3. **A network that refuses a host.** If the installer says a host or the network refused
+   the download, retrying will not help: a firewall or the sandbox's network policy blocks
+   it (a 407 means the proxy wants a login). Tell the user the hosts it names (for the model, huggingface.co and the
+   download host under hf.co it sends the file from; for the adapter, github.com and
+   release-assets.githubusercontent.com; for `--build-llama`, github.com) and that they
+   allow them in that network's settings (in a cloud session, the environment's network
+   access), or offer the ways around it the message lists. Until the model runs, do not
+   stand in by rewriting the text yourself (see *Don't*).
 
 Python 3.9+ is enough: the scripts need no packages.
 
@@ -450,7 +461,8 @@ risk before proceeding.
 
 ## Files
 
-- `scripts/install_model.py` — downloads and verifies the model (once)
+- `scripts/install_model.py` — downloads and verifies the model (once); `--build-llama`
+  builds llama.cpp from source where there is no brew or winget
 - `scripts/rewrite.py` — steps 5, 6 and 9: rewrite with the local base model, guard
   fidelity, `--only`, `--candidates`, `--lead`, `--take`
 - `scripts/join.py` — step 7: rebuild the rhythm of each paragraph (`--only`)

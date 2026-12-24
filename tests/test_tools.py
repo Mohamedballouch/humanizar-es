@@ -50,6 +50,11 @@ def run(*args, **kw):
                           cwd=ROOT, **kw)
 
 
+def urllib_error():
+    import urllib.error
+    return urllib.error
+
+
 def read(path):
     with open(path, encoding="utf-8") as fh:
         return fh.read()
@@ -2603,6 +2608,204 @@ class Installer(unittest.TestCase):
             with open(os.path.join(tmp, "model.gguf"), "rb") as fh:
                 self.assertEqual(fh.read(), data)
         self.assertEqual(seen, [None, f"bytes={2 << 20}-"])
+
+    def _download_refused(self, name, url):
+        """download() of a refused file: (the exit message, the stdout), with the model
+        folder in a temporary directory and no pause between tries."""
+        import contextlib
+        import io
+        import install_model
+        out = io.StringIO()
+        with tempfile.TemporaryDirectory() as tmp:
+            old_dir, old_sleep = install_model.rewrite.MODEL_DIR, install_model.time.sleep
+            install_model.rewrite.MODEL_DIR = tmp
+            install_model.time.sleep = lambda s: None
+            try:
+                with contextlib.redirect_stdout(out), self.assertRaises(SystemExit) as cm:
+                    install_model.download(name, url, "0" * 64)
+            finally:
+                install_model.rewrite.MODEL_DIR, install_model.time.sleep = old_dir, old_sleep
+        return str(cm.exception.code), out.getvalue()
+
+    def test_a_proxy_that_refuses_the_tunnel_is_named_and_not_retried(self):
+        """A cloud session's proxy refused huggingface.co with 403 on CONNECT: three
+        «connection dropped» retries and «Check the connection» sent the user to the wrong
+        fix. One try, and a message that names the hosts to allow and the ways around it."""
+        import http.server
+        import threading
+        from unittest import mock
+        connects = []
+
+        class Proxy(http.server.BaseHTTPRequestHandler):
+            def do_CONNECT(self):
+                connects.append(self.path)
+                self.send_response(403)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def log_message(self, *a):
+                pass
+
+        proxy = http.server.HTTPServer(("127.0.0.1", 0), Proxy)
+        threading.Thread(target=proxy.serve_forever, daemon=True).start()
+        self.addCleanup(proxy.server_close)
+        self.addCleanup(proxy.shutdown)
+        url = "https://huggingface.co/mradermacher/Qwen3-4B-Base-GGUF/resolve/main/x.gguf"
+        with mock.patch.dict(os.environ, {"https_proxy": f"http://127.0.0.1:{proxy.server_port}",
+                                          "no_proxy": "localhost"}):
+            message, out = self._download_refused(rewrite.BASE, url)
+        self.assertEqual(connects, ["huggingface.co:443"])  # one try
+        self.assertNotIn("retry", out)
+        self.assertIn("refused the connection to huggingface.co (403 from the proxy)", message)
+        self.assertIn("retrying will not help", message)
+        self.assertIn("allow huggingface.co and its download host under hf.co", message)
+        self.assertIn("HF_ENDPOINT", message)
+        self.assertIn("HUMANIZE_BASE_MODEL", message)
+
+    def test_a_refusal_after_a_redirect_names_the_host_that_refused(self):
+        """Hugging Face and GitHub send the file from another host: when that one is
+        refused, both are named and the refused one is said."""
+        import http.server
+        import threading
+        hits = []
+
+        def server(handler):
+            srv = http.server.HTTPServer(("127.0.0.1", 0), handler)
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            self.addCleanup(srv.server_close)
+            self.addCleanup(srv.shutdown)
+            return srv
+
+        class Cdn(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                hits.append(self.path)
+                self.send_response(403)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def log_message(self, *a):
+                pass
+
+        cdn = server(Cdn)
+
+        class Site(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(302)
+                self.send_header("Location", f"http://localhost:{cdn.server_port}/blob")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def log_message(self, *a):
+                pass
+
+        site = server(Site)
+        message, out = self._download_refused(
+            rewrite.ADAPTER, f"http://127.0.0.1:{site.server_port}/adapter.gguf")
+        self.assertEqual(hits, ["/blob"])
+        self.assertIn("localhost refused the download (403)", message)
+        self.assertIn("the server itself", message)  # a 403 inside the connection
+        self.assertIn("allow 127.0.0.1 and localhost", message)
+        self.assertNotIn("HF_ENDPOINT", message)  # the adapter is not on Hugging Face
+        self.assertIn(f"download http://127.0.0.1:{site.server_port}/adapter.gguf on another "
+                      "computer", message)
+        self.assertIn(f"as {rewrite.ADAPTER} (it is checked by its sha256)", message)
+
+    def test_a_proxy_that_wants_a_login_is_told_so(self):
+        import install_model
+        message = install_model.refusal_message(
+            rewrite.ADAPTER, ["https://github.com/x/y.gguf"], 407, True)
+        self.assertIn("the proxy refused the connection to github.com (407)", message)
+        self.assertIn("it asks for a login", message)
+        self.assertIn("HTTPS_PROXY (http://user:password@host:port)", message)
+        self.assertNotIn("allow github.com", message)
+
+    def test_a_dropped_connection_is_still_retried(self):
+        import install_model
+        self.assertIsNone(install_model.refused(OSError("[Errno 104] Connection reset by peer")))
+        self.assertIsNone(install_model.refused(
+            urllib_error().HTTPError("u", 503, "Service Unavailable", {}, None)))
+        self.assertEqual(install_model.refused(
+            urllib_error().URLError(OSError("Tunnel connection failed: 407 Proxy Authentication Required"))),
+            (407, True))
+
+    def test_build_llama_builds_into_the_model_folder_and_rewrite_finds_it(self):
+        """No brew in a Linux container: --build-llama clones and builds llama.cpp into the
+        model folder, and llama_binary() and server_binary() find what it built."""
+        import contextlib
+        import io
+        import install_model
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            empty = os.path.join(tmp, "empty-path")
+            os.makedirs(empty)
+            src = os.path.join(tmp, "llama.cpp")
+            ran = []
+
+            def fake_run(cmd, **kw):
+                ran.append(cmd)
+                if cmd[:2] == ["cmake", "--build"]:
+                    bin_dir = os.path.join(src, "build", "bin")
+                    os.makedirs(bin_dir)
+                    for tool in ("llama-completion", "llama-server"):
+                        open(os.path.join(bin_dir, tool), "w").close()
+                return subprocess.CompletedProcess(cmd, 0)
+
+            env = {"PATH": empty, "HUMANIZE_LLAMA": "", "HUMANIZAR_LLAMA": "",
+                   "HUMANIZE_LLAMA_SERVER": "", "LOCALAPPDATA": empty}
+            old_dir, old_tools = install_model.rewrite.MODEL_DIR, install_model.missing_build_tools
+            install_model.rewrite.MODEL_DIR = tmp
+            install_model.missing_build_tools = lambda: []
+            try:
+                with mock.patch.dict(os.environ, env), contextlib.redirect_stdout(io.StringIO()):
+                    self.assertIsNone(rewrite.llama_binary())
+                    built = install_model.build_llama(ref="b1234", run=fake_run)
+                    found, server = rewrite.llama_binary(), rewrite.server_binary()
+                    again = install_model.build_llama(run=fake_run)  # already there: no build
+            finally:
+                install_model.rewrite.MODEL_DIR, install_model.missing_build_tools = old_dir, old_tools
+            self.assertEqual(built, os.path.join(src, "build", "bin", "llama-completion"))
+            self.assertEqual(found, built)
+            self.assertEqual(server, os.path.join(src, "build", "bin", "llama-server"))
+            self.assertEqual(again, built)
+            self.assertEqual(len(ran), 3)
+            self.assertEqual(ran[0], ["git", "clone", "--depth", "1", "--branch", "b1234",
+                                      install_model.LLAMA_REPO, src])
+            self.assertIn("-DCMAKE_BUILD_TYPE=Release", ran[1])
+            self.assertEqual(ran[2][-3:], ["--target", "llama-completion", "llama-server"])
+            with open(src + "-build.log", encoding="utf-8") as fh:
+                self.assertIn("$ git clone", fh.read())
+
+    def test_build_llama_says_what_is_missing_and_shows_a_failed_step(self):
+        import contextlib
+        import io
+        import install_model
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            empty = os.path.join(tmp, "empty-path")
+            os.makedirs(empty)
+            env = {"PATH": empty, "HUMANIZE_LLAMA": "", "HUMANIZAR_LLAMA": "", "LOCALAPPDATA": empty}
+            old_dir = install_model.rewrite.MODEL_DIR
+            install_model.rewrite.MODEL_DIR = tmp
+            out = io.StringIO()
+            try:
+                with mock.patch.dict(os.environ, env), contextlib.redirect_stdout(out):
+                    self.assertIn("git", install_model.missing_build_tools())
+                    self.assertIn("cmake", install_model.missing_build_tools())
+                    self.assertIsNone(install_model.build_llama(run=None))  # never runs a step
+                    old_tools = install_model.missing_build_tools
+                    install_model.missing_build_tools = lambda: []
+
+                    def failing(cmd, stdout=None, **kw):
+                        stdout.write("CMake Error: could not find a compiler\n")
+                        return subprocess.CompletedProcess(cmd, 1)
+                    try:
+                        self.assertIsNone(install_model.build_llama(run=failing))
+                    finally:
+                        install_model.missing_build_tools = old_tools
+            finally:
+                install_model.rewrite.MODEL_DIR = old_dir
+            self.assertIn("ERROR: --build-llama needs git, cmake", out.getvalue())
+            self.assertIn("CMake Error: could not find a compiler", out.getvalue())
 
     @staticmethod
     def _gguf(path, kvs):
