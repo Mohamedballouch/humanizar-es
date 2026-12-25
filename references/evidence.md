@@ -308,6 +308,28 @@ the table); and `fix.py` writes every fix down (`--log`). Replayed through 5.11.
 logged tries lose no currency sign: of the 6 that had none, the 4 with their citations in
 place get it back (the other 2 are refused anyway), and «150 billion USD» stays as written.
 
+## 2j. The same paper in Spanish and in LaTeX (December 25): figures, accents and names
+
+The introduction of 2i written in Spanish (545 words of Markdown, five prose paragraphs and a
+list of three items, 36 figures, author-year citations, «37 %» and «150 000 millones» as the
+RAE writes them) and in LaTeX. Same model and machine. **No detector was run.**
+
+| Spanish | What happened |
+|---|---|
+| Rewrite (5.11.0), 6 min 47 s | The first paragraph stayed as the original after 6 tries. Five had a figure «added» that was the original's in another form: «150.000», «150000», «150 mil», «37 por ciento»; three of those five had also lost a term. The results paragraph wrote «la producción es inferior en un 0.5 %» for «disminuye menos de un 0,5 %», with «1,2 MWh» two lines above; a list item came back with no accents («resolucion», «generacion», «energia electrica»), and «Martínez» as «Martinez» |
+| Its checks (5.11.0) | 2 LIMIT flags, one of them right. Nothing on the decimal points, the accents, the lost % or «costo» for «coste» |
+| The 6 refused tries through 5.12.0 (replayed) | None is refused for the form of a figure. 1 passes; 2 are retried for «el 95 % del año» where the original says «más del 95 %», which no check saw before; 1 copied 61%; 2 lost a term |
+| Three paragraphs again, during 5.12.0's changes | No try refused for the form of a figure; one for a figure it did invent («en los cuatro años»). The first paragraph still stayed as the original: 5 of 6 tries wrote «paneles solares» for «paneles fotovoltaicos», the only thing wrong in 2, a concept too strict; with «| paneles solares» added it passed at the first try (22 s). The results paragraph kept its limit, «menos del 0,5 %», and turned «se espera que disminuyan las emisiones» into «se observó una reducción en las emisiones», which the CLAIM flag names |
+
+| LaTeX | What happened |
+|---|---|
+| Rewrite, 5 min 12 s | 6 of 7 blocks rewritten; everything that is not prose byte for byte the same, the authors of «Zhang \emph{et al.}~\cite{…}» and «Hu and Chen~\cite{…}» kept, «less than 0.5\%» kept (4 tries). The first paragraph stayed as the original: 4 of 6 tries cited its first source twice, 3 of them inside one sentence («… 37 of the total … [1] and electricity prices … increased by 18.4 … [1]»). «500~kW» lost its tie, and «a joint MDP model» came back as «a joint Markov decision process (MDP) model», as in 2i |
+| The 4 tries through the repair (replayed) | The 3 with both citations in one sentence keep each one once; the one with two sentences is still refused |
+| The first paragraph again (5.12.0) | Passed at the first try (39 s), every figure, sign, hedge and citation in place; the log does not say whether the repair was needed |
+
+Reading found what no check sees: «Ruiz y Navarro (2022) estudia», «un modelo PDM conjunta»,
+«Los estudios en la literatura no estudian». Agreement slips more in Spanish than in English.
+
 ## 3. Why a base model
 
 Xu et al. (2026), *Base Models Look Human To AI Detectors*

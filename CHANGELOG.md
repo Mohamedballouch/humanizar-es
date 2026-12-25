@@ -1,5 +1,53 @@
 # Changelog
 
+## 5.12.0 — December 25, 2026
+
+**What the same paper in Spanish and in LaTeX showed: figures refused for how they were
+written, decimal commas and accents lost, and authors cited by number** (references/evidence.md
+§2j).
+
+- **A figure is its value, however it is written**: «150 000 millones» (thousands after a
+  space, as Spanish and the SI write them) was read as «150» and «000», so «150.000»,
+  «150000» and «150 mil» were refused as added figures; so was «37 por ciento», for its
+  «ciento». A paragraph of a Spanish paper stayed as the original after six tries: five had
+  a figure «added» that was the original's written another way (three of them had lost a
+  term as well).
+- **Figures and spelling come back as the original writes them**: «18.4» -> «18,4», «2000» ->
+  «2.000», «37%» -> «37 %», «150 mil» -> «150 000»; «optimisation» -> «optimization», «costo»
+  -> «coste» (new pairs for Spain and America); the accents of names («Martinez») and of
+  «-ción»; the unbreakable space of «500~kW». The Spanish paper had come back with «1,2 MWh» and «0.5 %» in one paragraph.
+- **A citation repeated in one sentence is kept once**: «… 37% [1] and prices rose 18.4%
+  [1]», where the original cites once for both, was 3 of the 6 refused tries of a LaTeX
+  paragraph. The last one stays, as the original has it. Across two sentences the try is
+  refused as before: the first would lose its source.
+- **An acronym is not defined again**: «a joint MDP model» came back as «a joint Markov
+  decision process (MDP) model» in the list of two runs; where the original's paragraph says
+  only the acronym, so does the rewrite.
+- **Accents dropped** are reported by `check.py`: the words the original writes only with
+  their accent («energia») and «-cion», which no Spanish word has. The model wrote a whole
+  list item without accents, and since concepts and figures ignore them, nothing showed. A
+  try written that way is retried. A form that is a word of its own («un aumento») is not
+  reported.
+- **A try that changes a limit on a figure is retried** («less than 0.5%» -> «0.5%»: it
+  happened in both languages, in the paragraph with the results). If every try does it, the
+  closest is kept and the report says which limit to put back; candidates that do it are
+  discarded. A limit turned round («at least 12%» -> «less than 12%») is never used.
+- **Limits**: «más del 95 %», «más allá de», «hasta», «superior al», «al menos de un», «past
+  20 machines», «as many as», the «at most» of «5 and at most 9» on the 9, and «under 20 machines» as an answer to «fewer than 20 machines».
+- **A lost %** counts as a lost figure in `check.py` and `review.py`, as a lost currency sign
+  does, unless it came back in words or at the end of a range («from 12 to 41%»).
+- **Authors cited by number or `\cite`** («Zhang et al. [12]», «Hu and Chen~\cite{…}») are
+  names, as those with a year were: a try that drops one is refused, and `join.py` no longer
+  writes «… and zhang et al. [12]».
+- **Concepts in Spanish**: every word of a term may be plural («red neuronal» finds «redes
+  neuronales»), and «generadores diésel» finds «generadores de diésel».
+- **`check.py --list`** leaves out the names inside a citation in brackets, which the model
+  cannot change, and «Section», «Sección» or «Fig».
+- **A run that is cut keeps its records**: the refused tries and the parts record
+  (`--part`) are written after every paragraph, as the text is; they were written at the end,
+  so a thesis run that was cut lost both.
+- **Currency signs in LaTeX** too: «\$150» reaches the model as «$150», so it is put back.
+
 ## 5.11.0 — December 25, 2026
 
 **What a paper's introduction showed: a dropped «$», a limit turned into a value, negation

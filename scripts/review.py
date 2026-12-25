@@ -134,7 +134,7 @@ def flags_for(old, new, para):
     value = lambda x: check.WORD_VALUES.get(check.norm(x), check.figure_key(x))  # noqa: E731
     lost = [x for x in check.numbers_lost(a, b) if value(x) in {value(y) for y in para["lost"]}]
     added = [x for x in check.numbers_added(a, b) if value(x) in {value(y) for y in para["added"]}]
-    signs = [x for x in check.currency_lost(a, b) if x in para["signs"]]
+    signs = [x for x in check.currency_lost(a, b) + check.percent_lost(a, b) if x in para["signs"]]
     if lost or added or signs:
         out.append("FIGURES " + "; ".join(x for x in (
             lost and "lost " + ", ".join(lost), added and "added " + ", ".join(added),
@@ -227,7 +227,7 @@ def main():
             continue
         neg_added, neg_lost = check.negation_changes(ta, tb)
         para = {"lost": check.numbers_lost(ta, tb), "added": check.numbers_added(ta, tb),
-                "signs": check.currency_lost(ta, tb), "limits": check.bound_changes(ta, tb),
+                "signs": check.currency_lost(ta, tb) + check.percent_lost(ta, tb), "limits": check.bound_changes(ta, tb),
                 "neg_added": sorted(set(neg_added)), "neg_lost": sorted(set(neg_lost)),
                 "concepts": sorted(rewrite.concepts_in(ta, concepts) - rewrite.concepts_in(tb, concepts)),
                 "variants": variants}

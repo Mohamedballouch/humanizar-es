@@ -245,6 +245,99 @@ class Check(unittest.TestCase):
         self.assertEqual(listed, ["Markov Decision Process", "MDP", "Kant", "Ohio", "time-of-use"])
         self.assertIn("Only from the prose that is rewritten", r.stdout)
 
+    def test_thousands_after_a_space_are_one_figure(self):
+        """«150 000 millones» was read as «150» and «000»: a rewrite that wrote «150.000»
+        had lost two figures and added one."""
+        original = "Cuestan unos 150 000 millones al año, y en 2023 150 plantas cerraron."
+        self.assertEqual(sorted(check.figures(original)[0]), ["150", "150000", "2023"])
+        for same in ("150.000 millones", "150000 millones", "150\u00a0000 millones"):
+            rewrite_ = original.replace("150 000 millones", same)
+            self.assertEqual(check.numbers_lost(original, rewrite_), [], same)
+            self.assertEqual(check.numbers_added(original, rewrite_), [], same)
+        self.assertEqual(check.numbers_lost(original, original.replace("150 000", "150")), ["150 000"])
+        self.assertEqual(check.figure_key("1 234 567,8"), "1234567.8")
+        self.assertEqual(dict(check.extract_concepts("Son unos 150 000 millones."))["150 000"],
+                         ["150 000"])
+
+    def test_the_automatic_list_leaves_out_citations_and_numbered_parts(self):
+        """Two papers' lists carried «Agencia Internacional», «García y Pérez, 2020», «Section»
+        and «Sección»: a citation in brackets is a piece the model cannot change."""
+        text = ("Los cortes cuestan mucho dinero a las plantas de Europa (Agencia Internacional de "
+                "la Energía, 2023; García y Pérez, 2020). El resto se organiza así, y la Sección 2 "
+                "revisa el modelo de Markov que la Fig. 3 muestra (véase la Tabla 2).\n")
+        found = dict(check.extract_concepts(re.sub(check.PARENTHETICAL, " ", text)))
+        self.assertEqual(sorted(found), ["Europa", "Markov"])
+
+    def test_a_thousand_in_words_and_por_ciento_are_the_same_figure(self):
+        """«150 mil millones» and «37 por ciento» were refused as added figures."""
+        self.assertEqual(check.numbers_added("unos 150 000 millones", "unos 150 mil millones"), [])
+        self.assertEqual(check.numbers_lost("unos 150 000 millones", "unos 150 mil millones"), [])
+        self.assertEqual(check.numbers_added("some 150,000 plants", "some 150 thousand plants"), [])
+        self.assertEqual(check.numbers_added("el 37 % del total", "el 37 por ciento del total"), [])
+        self.assertEqual(check.numbers_added("unas plantas", "ciento veinte plantas"), ["ciento", "veinte"])
+        self.assertEqual(check.numbers_added("5 plantas", "5 mil plantas"), ["5 mil"])
+
+    def test_a_percent_sign_that_is_gone(self):
+        self.assertEqual(check.percent_lost("Subió un 18,4 % y el 37 %.", "Subió un 18,4 y el 37%."), ["18,4%"])
+        self.assertEqual(check.percent_lost("Subió un 18,4 %.", "Subió un 18,4 por ciento."), [])
+        self.assertEqual(check.percent_lost("It rose 5% in 5 years.", "In 5 years it rose 5%."), [])
+        self.assertEqual(check.percent_lost("It rose 5%.", "It rose."), [])  # the figure is gone
+        self.assertEqual(check.percent_lost("It grew from 12% to 41%.", "It grew from 12 to 41%."), [])
+        self.assertEqual(check.percent_lost("Entre el 5 % y el 10 %.", "Entre el 5 y el 10 %."), [])
+        # the original's own «2019 to 41%» is no percentage lost
+        self.assertEqual(check.percent_lost("From 12% in 2019 to 41% in 2022.",
+                                            "It was 12% in 2019 and 41% in 2022."), [])
+
+    def test_limits_in_spanish(self):
+        """«más del 95 %» came back as «el 95 %» in two of six tries."""
+        self.assertEqual(check.bound_changes("Inactivas más del 95 % del año.", "Inactivas el 95 % del año."),
+                         ["«mas del 95 %» lost its limit"])
+        for a, b in (("más allá de 20 máquinas", "a más de 20 máquinas"),
+                     ("menos de un 0,5 %", "por debajo del 0,5 %"),
+                     ("hasta 20 máquinas", "20 máquinas como máximo"),
+                     ("superior al 5 %", "más de un 5 %"), ("de 5 hasta 20 años", "de 5 a 20 años")):
+            self.assertEqual(check.bound_changes(a, b), [], a)
+        self.assertEqual(check.bound_changes("over the past 20 years", "in the last 20 years"), [])
+
+    def test_words_written_without_their_accent(self):
+        """A real list item came back as «resolucion», «generacion», «energia electrica», and
+        «Martínez» as «Martinez»; concepts and figures ignore accents, so nothing showed."""
+        original = ("Martínez estudia la generación de energía. El coste aumentó, y la práctica es "
+                    "difícil. Decision Process es inglés.")
+        self.assertEqual(check.accents_dropped(
+            original, "Martinez estudia la generacion de energia, con una resolucion dificil."),
+            [("Martínez", "Martinez"), ("generación", "generacion"), ("energía", "energia"),
+             ("resolución", "resolucion"), ("difícil", "dificil")])
+        # words of their own, and English ones, are not misspellings
+        self.assertEqual(check.accents_dropped(original, "Un aumento que practica el Decision Process."), [])
+        self.assertEqual(check.accents_dropped("The plan works.", "The coercion works."), [])
+        self.assertEqual(check.spelling_changes("El coste baja.", "El costo baja."), [("coste", "costo")])
+
+    def test_spanish_terms_in_the_plural_and_with_de(self):
+        for concept, text in (("generadores diésel", "generadores de diésel"),
+                              ("red neuronal", "redes neuronales"), ("microrred local", "microrredes locales"),
+                              ("sistema de almacenamiento", "sistemas de almacenamiento")):
+            self.assertTrue(check.pattern(concept).search(check.norm(text)), concept)
+        self.assertFalse(check.pattern("generadores diésel").search(check.norm("generadores eólicos")))
+        concepts = check.with_definitions([], "Usa redes neuronales profundas (RNP) aquí.")
+        for text in ("una red neuronal profunda (RNP)", "las redes neuronales profundas"):
+            self.assertTrue(any(check.pattern(v).search(check.norm(text)) for v in concepts[0][1]), text)
+
+    def test_authors_cited_by_number_are_names(self):
+        """IEEE papers cite «Zhang et al. [12]»: a try could drop the name, and a real join
+        rule wrote «… and zhang et al. [12] schedule»."""
+        names = lambda t: [n for _, n in check.cited_authors(t)]  # noqa: E731
+        self.assertEqual(names("Zhang et al. [12] schedule machines, whereas Hu and Chen [13] do not."),
+                         ["Zhang", "Hu", "Chen"])
+        self.assertEqual(names(r"Zhang \emph{et al.}~\cite{z21} and later García y Pérez~\citep{g20}."),
+                         ["Zhang", "García", "Pérez"])
+        self.assertEqual(names("As Lee, Park, and Kim [4] show, and Wang (2021) reports."),
+                         ["Lee", "Park", "Kim", "Wang"])
+        self.assertEqual(names("Markov [3] models and the Transformer [5] are used [6]."), [])
+        joined = join.join_text("Studies differ. Zhang et al. [12] schedule machines. "
+                                "Hu and Chen [13] dispatch it.\n", lang="en")
+        self.assertIn("and Zhang et al. [12] schedule machines and Hu and Chen [13]", joined)
+
     def test_words_split_by_a_pdf_line_break_are_found(self):
         text = "It allows non- emergency processes and short- and long-term plans; pre- o postoperatorio."
         self.assertEqual(check.broken_hyphens(text), ["non- emergency"])
@@ -299,6 +392,9 @@ class Check(unittest.TestCase):
                 [], same)
         self.assertEqual(check.bound_changes("It handles 20 machines.", "It handles up to 20 machines."),
                          ["«up to 20» is a limit the original did not set"])
+        self.assertEqual(check.bound_changes("Fewer than 20 machines, more than 5 lines.",
+                                             "Under 20 machines, over 5 lines."), [])
+        self.assertEqual(check.bound_changes("Up to 20 machines.", "As many as 20 machines."), [])
         self.assertEqual(check.bound_changes("It does not exceed 10 kW.", "It stays at 10 kW or less."), [])
         # not limits: an average over runs, a figure that is gone (the figures check has it)
         self.assertEqual(check.bound_changes("Averaged over 10 runs.", "Averaged across 10 runs."), [])
@@ -816,6 +912,179 @@ class Rewrite(unittest.TestCase):
             "A $5 fee for 5 years.", "For 5 years the fee is 5."), "For 5 years the fee is $5.")
         self.assertEqual(rewrite.restore_currency_signs("Hay 150 plantas.", "Son 150 plantas."),
                          "Son 150 plantas.")
+
+    def test_figures_come_back_as_the_original_writes_them(self):
+        """A Spanish paper came back with «1,2 MWh» and «0.5 %» in one paragraph."""
+        original = "Subió un 18,4 % y un 37 %, unos 150 000 millones en 2.000 días, desde -0,7."
+        self.assertEqual(rewrite.restore_figure_spelling(
+            original, "En 2000 días subió un 18.4 y un 37%, 150 mil millones, desde -0.7 en 2023."),
+            "En 2.000 días subió un 18,4 y un 37%, 150 000 millones, desde -0,7 en 2023.")
+        self.assertEqual(rewrite.restore_figure_spelling("From 2,000 to 2000.", "2000 days"), "2000 days")
+        self.assertEqual(rewrite.restore_percent_spacing(original, "un 37% y un 18,4 %"), "un 37 % y un 18,4 %")
+        self.assertEqual(rewrite.restore_percent_spacing("It rose 5%.", "It rose 5 %."), "It rose 5%.")
+        self.assertEqual(rewrite.restore_percent_spacing("5% and 6 %", "5 % and 6%"), "5 % and 6%")
+
+    def test_the_space_between_a_figure_and_its_unit_stays_unbreakable(self):
+        """«a 500~kW PV array and a 1.2~MWh battery» came back with plain spaces."""
+        self.assertEqual(rewrite.restore_ties("A 500~kW array, 1.2~MWh, Fig.~2.",
+                                              "With 1.2 MWh and a 500 kW array; 1500 kW, 500 kWh.", "~"),
+                         "With 1.2~MWh and a 500~kW array; 1500 kW, 500 kWh.")
+        self.assertEqual(rewrite.restore_ties("Un campo de 500\u00a0kW.", "Son 500 kW.", "\u00a0"),
+                         "Son 500\u00a0kW.")
+        self.assertEqual(rewrite.restore_ties("A 500 kW array.", "It has 500 kW.", "~"), "It has 500 kW.")
+
+    def test_a_citation_repeated_in_one_sentence_is_kept_once(self):
+        """3 of 6 tries of a LaTeX paragraph cited the same source after each half of a
+        sentence, and were refused."""
+        f = rewrite.drop_repeated_citations
+        self.assertEqual(f("It uses 37% [1] and prices rose 18.4% [1]. Outages cost a lot [2].", [1, 2]),
+                         "It uses 37% and prices rose 18.4% [1]. Outages cost a lot [2].")
+        self.assertEqual(f("It uses 37 of the use [1], with prices up by 18.4 in 2019-2023 [1].", [1]),
+                         "It uses 37 of the use, with prices up by 18.4 in 2019-2023 [1].")
+        for kept in ("It uses 37% [1]. Prices rose 18.4% [1].",       # the first would lose its source
+                     "It uses 37% [1], outages [2] and prices [1]."):  # another one in between
+            self.assertEqual(f(kept, [1, 2]), kept)
+        self.assertEqual(f("The state [1] and the state [1].", []), "The state [1] and the state [1].")
+        for piece in ("~\\cite{a,b}", "\\citep[see][]{a}", "\\parencite{a}", "[1], [2]", "(Lee, 2019)"):
+            self.assertTrue(rewrite.is_citation(piece), piece)
+        for piece in ("$s_t$", "\\(x\\)", "\\ref{a}", "\\emph{et al.}", None, "[^1]"):
+            self.assertFalse(rewrite.is_citation(piece), piece)
+
+    def test_a_formatted_word_of_word_is_not_a_citation(self):
+        # LaTeX: only the \\cite; Markdown: the citation, not the formula
+        self.assertEqual(rewrite.citation_numbers({1: "~\\cite{a}", 2: "$x$"}, {}), [1])
+        self.assertEqual(rewrite.citation_numbers(None, {1: "[1], [2]", 2: "$x$", 3: "(Lee, 2019)"}), [1, 3])
+        # Word: pieces 1 and 2 are a bold word and a field, 3 is «(Lee, 2019)» in plain text
+        shown, cites = rewrite.protect_citations("The [1] is a [2] grid (Lee, 2019).")
+        self.assertEqual(shown, "The [1] is a [2] grid [3].")
+        self.assertEqual(rewrite.citation_numbers({1: "<w:r/>", 2: "<w:r/>"}, cites), [3])
+
+    def test_an_acronym_is_not_defined_again(self):
+        """«We propose a joint MDP model» came back as «a joint Markov decision process (MDP)
+        model» in the list of two real runs."""
+        f = rewrite.acronyms_defined_again
+        p = "We propose a joint MDP model of a line."
+        self.assertEqual(f(p, "We present a joint Markov decision process (MDP) model for a line."),
+                         "We present a joint MDP model for a line.")
+        self.assertEqual(f(p, "It is a Markov decision process (MDP)."), "It is an MDP.")
+        self.assertEqual(f("A MILP benchmark.", "A mixed-integer linear programming (MILP) benchmark."),
+                         "A MILP benchmark.")
+        # where this paragraph defines it, or does not use it, the definition stays
+        for original in ("We use a Markov Decision Process (MDP).", "We use a decision model."):
+            r = "We use a Markov decision process (MDP) here."
+            self.assertEqual(f(original, r), r)
+
+    def test_words_come_back_in_the_originals_spelling(self):
+        self.assertEqual(rewrite.restore_words(
+            "Según Martínez, el coste de la generación.", "Martinez da el costo; Costo y resolucion.", "es"),
+            "Martínez da el coste; Coste y resolución.")
+        self.assertEqual(rewrite.restore_words(
+            "The model by García reduces labor for optimization, filed in May.",
+            "Garcia's model reduces labour for Optimisation, filled in May.", "en"),
+            "García's model reduces labor for Optimization, filled in May.")
+        self.assertEqual(rewrite.restore_words("La energía es cara.", "Una resolucion cara.", "es"),
+                         "Una resolución cara.")  # no «-ción» in the original paragraph
+        self.assertEqual(rewrite.written_without_accents("Sin generacion.", "Hay generacion.", "es"), [])
+        self.assertEqual(rewrite.restore_percent_spacing("Un 5 %.", "Un 5% en http://a.es/x5%20y"),
+                         "Un 5 % en http://a.es/x5%20y")
+        # an accent that may be another word is check.py's to report, not put back
+        self.assertEqual(rewrite.restore_words("La energía es cara.", "La energia es cara.", "es"),
+                         "La energia es cara.")
+
+    def _one_paragraph(self, original, tries, lang_args=()):
+        """rewrite.py on one paragraph with a fake model that writes `tries` in turn:
+        (stdout, the text written)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            for f in (rewrite.BASE, rewrite.ADAPTER):
+                open(os.path.join(tmp, f), "w").close()
+            fake, count = os.path.join(tmp, "fake.py"), os.path.join(tmp, "n")
+            with open(fake, "w", encoding="utf-8") as fh:
+                fh.write(f"import os, sys\ntries = {tries!r}\nc = {count!r}\n"
+                         "n = int(open(c).read()) if os.path.exists(c) else 0\n"
+                         "open(c, 'w').write(str(n + 1))\n"
+                         "sys.stdout.buffer.write((' ' + tries[n % len(tries)] + '\\n</target_text>')"
+                         ".encode('utf-8'))\n")
+            src, out = os.path.join(tmp, "in.txt"), os.path.join(tmp, "o.txt")
+            with open(src, "w", encoding="utf-8") as fh:
+                fh.write(original + "\n")
+            env = dict(os.environ, HUMANIZE_MODEL_DIR=tmp, HUMANIZE_LLAMA=fake)
+            env.pop("HUMANIZE_SERVER", None)
+            r = run(sys.executable, script("rewrite.py"), src, "-o", out, "--tries",
+                    str(len(tries)), *lang_args, env=env)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            return r.stdout, read(out).strip()
+
+    def test_a_run_that_is_cut_keeps_its_records(self):
+        """The refused tries and the parts record were written at the end of the run: a thesis
+        run that is cut lost both, for the hours already done."""
+        with tempfile.TemporaryDirectory() as tmp:
+            for f in (rewrite.BASE, rewrite.ADAPTER):
+                open(os.path.join(tmp, f), "w").close()
+            fake, count = os.path.join(tmp, "fake.py"), os.path.join(tmp, "n")
+            with open(fake, "w", encoding="utf-8") as fh:
+                fh.write(f"import os, sys\nc = {count!r}\n"
+                         "n = int(open(c).read()) if os.path.exists(c) else 0\n"
+                         "open(c, 'w').write(str(n + 1))\n"
+                         "if n == 3:\n    sys.exit('out of memory')\n"  # the third paragraph
+                         "sys.stdout.write([' use an approach that keeps every line of the plant busy.',"
+                         " ' stay busy all day.', ' rest at night.'][n] + '\\n</target_text>')\n")
+            src, out = os.path.join(tmp, "in.txt"), os.path.join(tmp, "o.txt")
+            with open(src, "w", encoding="utf-8") as fh:
+                fh.write("The plants use a framework that keeps all the lines busy.\n\n"
+                         "The lines work the whole day. The lines stop at night.\n\n"
+                         "The costs of the plant fall every year of the study.\n")
+            concepts = os.path.join(tmp, "c.txt")
+            with open(concepts, "w", encoding="utf-8") as fh:
+                fh.write("framework\n")
+            env = dict(os.environ, HUMANIZE_MODEL_DIR=tmp, HUMANIZE_LLAMA=fake)
+            env.pop("HUMANIZE_SERVER", None)
+            r = run(sys.executable, script("rewrite.py"), src, "-o", out, "--tries", "1",
+                    "--max-words", "6", "--concepts", concepts, env=env)
+            self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+            self.assertIn("out of memory", r.stderr)
+            self.assertIn("lost `framework`", read(out + ".refused.md"))
+            with open(out + ".parts.json", encoding="utf-8") as fh:
+                self.assertEqual(json.load(fh)["2"]["text"], ["The lines stay busy all day.",
+                                                              "The lines rest at night."])
+
+    def test_a_try_that_changes_a_limit_is_retried(self):
+        original = "The controller cuts the cost of the plant while throughput drops by less than 0.5% a day."
+        lost = "controller makes the plant cheaper to run, with a 0.5% drop in throughput every day."
+        kept = "controller makes the plant cheaper to run, and throughput falls less than 0.5% a day."
+        out, text = self._one_paragraph(original, [lost, kept])
+        self.assertIn("done, try 2", out)
+        self.assertIn("less than 0.5%", text)
+        out, text = self._one_paragraph(original, [lost, lost])
+        self.assertIn("every try changed a limit on a figure", out)
+        self.assertIn("1 («less than 0.5%» lost its limit)", out)
+        self.assertIn("a 0.5% drop", text)  # kept: a limit goes back by hand
+
+    def test_a_limit_turned_round_is_never_used(self):
+        """The opposite claim; and «al menos de un 12 %», as a real try wrote it, is «al menos»."""
+        self.assertEqual(check.bound_changes("Disminuyan al menos un 12 %.",
+                                             "Una reducción al menos de un 12 %."), [])
+        self.assertEqual(check.bound_changes("As much as 5 and at least 9.", "Up to 5, and 9 or more."), [])
+        original = "Se espera que las emisiones de la planta disminuyan cada año al menos un 12 % en total."
+        turned = "que la planta emita cada año menos de un 12 % de lo que hoy emite en total, según el plan."
+        self.assertEqual(check.bound_changes(original, "Se espera " + turned),
+                         ["«al menos un 12 %» became «menos de un 12 %»"])
+        self.assertEqual(check.bound_changes("At least 5 and at most 9.", "At most 5 and at least 9."),
+                         ["«at least 5» became «at most 5»", "«at most 9» became «at least 9»"])
+        out, text = self._one_paragraph(original, [turned, turned])
+        self.assertIn("(limit turned round)", out)
+        self.assertEqual(text, original)
+
+    def test_a_try_written_without_accents_is_retried(self):
+        original = ("La estrategia de solución no requiere previsiones de la generación solar ni de los "
+                    "precios de la energía en ningún momento del día.")
+        bare = "estrategia de resolucion funciona sin previsiones de generacion solar ni precios de la energia diaria."
+        good = "estrategia de solución funciona sin previsiones de generación solar ni precios de la energía diaria."
+        out, text = self._one_paragraph(original, [bare, good])
+        self.assertIn("done, try 2", out)
+        self.assertIn("energía", text)
+        out, text = self._one_paragraph(original, [bare, bare])
+        self.assertIn("every try was written without accents", out)
+        self.assertIn("resolución funciona sin previsiones de generación solar", text)
 
     def test_a_try_that_breaks_a_citation_is_refused_with_what_it_wrote(self):
         """Three of six tries of a real paragraph were «(citation or formula lost or
@@ -1906,8 +2175,9 @@ REVERSING_LLAMA = (
     "prompt = open(args[args.index('-f') + 1], encoding='utf-8').read()\n"
     "src = prompt.split('<source_text>\\n')[1].split('\\n</source_text>')[0]\n"
     "rest = ' '.join(src.split()[2:])\n"
-    "# every word changes; placeholders, figures and punctuation stay\n"
-    "out = re.sub(r'[A-Za-z]{2,}', lambda m: m.group(0)[::-1], rest)\n"
+    "# every word changes; placeholders, figures, punctuation and the cited author stay\n"
+    "out = re.sub(r'\\w*Mart\\w+|[A-Za-z]{2,}', lambda m: m.group(0) if 'Mart' in m.group(0) \n"
+    "             and not DROP_NAMES else m.group(0)[::-1], rest)\n"
     "sys.stdout.buffer.write((' ' + out + '\\n</target_text>').encode('utf-8'))\n")
 
 
@@ -2105,12 +2375,12 @@ class Latex(unittest.TestCase):
         self.assertEqual(latex.sentence_lines(t),
                          "One sentence here.\nTwo by Smith et al. Three $a. B$ four. % x. Y\nFive.")
 
-    def _rewrite_paper(self, tmp, *extra):
+    def _rewrite_paper(self, tmp, *extra, drop_names=False):
         for f in (rewrite.BASE, rewrite.ADAPTER):
             open(os.path.join(tmp, f), "w").close()
         fake = os.path.join(tmp, "reversing_llama.py")
         with open(fake, "w", encoding="utf-8") as fh:
-            fh.write(REVERSING_LLAMA)
+            fh.write(f"DROP_NAMES = {drop_names}\n" + REVERSING_LLAMA)
         src, out = os.path.join(tmp, "paper.tex"), os.path.join(tmp, "01-rewritten.tex")
         shutil.copy(PAPER, src)
         env = dict(os.environ, HUMANIZE_MODEL_DIR=tmp, HUMANIZE_LLAMA=fake)
@@ -2138,6 +2408,13 @@ class Latex(unittest.TestCase):
                 pdf = os.path.join(tmp, "final.pdf")
                 r = run(sys.executable, script("convert.py"), final, "-o", pdf)
                 self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_a_try_that_loses_an_author_cited_by_name_is_not_used(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            r, src, out = self._rewrite_paper(tmp, drop_names=True)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn("changed the way", read(out))  # «Martínez et al.~\\cite»: the original
+            self.assertIn("lost `Martínez et al", read(out + ".refused.md"))
 
     def test_a_try_that_breaks_a_placeholder_is_not_used(self):
         text = ("\\begin{document}\nPrior work by Smith~\\cite{s20} measured the output of "

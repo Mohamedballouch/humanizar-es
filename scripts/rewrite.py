@@ -380,7 +380,71 @@ def _run_llama(prompt_file, paragraph, threads, temperature):
     return r.stdout
 
 
-PERCENT_WORDS = re.compile(r"\s+(?:percent|per\s+cent|por\s+ciento|porciento)\b", re.I)
+PERCENT_WORDS = check.PERCENT_WORDS
+
+
+def restore_figure_spelling(original, rewritten):
+    """Every figure as the original writes it: «18.4» -> «18,4», «150.000» and «150 mil» ->
+    «150 000», «2000» -> «2.000». The value was the same, so the checks passed, and a Spanish
+    paper came back with «1,2 MWh» and «0.5 %» in one paragraph."""
+    known = {}
+    for key, written, _, _ in check.figure_spans(original):
+        known.setdefault(key, []).append(written)
+    out, last = [], 0
+    for key, written, start, end in check.figure_spans(rewritten):
+        if key in known and written not in known[key]:
+            out += [rewritten[last:start], known[key][0]]
+            last = end
+    return "".join(out) + rewritten[last:]
+
+
+def restore_percent_spacing(original, rewritten):
+    """«37 %» or «37%», as the original writes them all (Spanish sets a space)."""
+    gaps = set(re.findall(r"\d([ \u00a0\u202f]?)%", original))
+    if len(gaps) != 1:
+        return rewritten
+    gap = gaps.pop()
+    return re.sub(r"(?<=\d)[ \u00a0\u202f]?%(?![0-9A-Fa-f]{2})", lambda m: gap + "%", rewritten)  # nor «%20»
+
+
+def restore_ties(original, rewritten, tie):
+    """The unbreakable space between a figure and its unit: «500~kW» in LaTeX, a no-break
+    space elsewhere. The model writes a plain one, and a line may then end at «500»."""
+    for n, unit in set(re.findall(r"(?<![\w.,])(\d[\d.,]*)" + tie + r"([^\W\d_]+)", original)):
+        rewritten = re.sub(rf"(?<![\w.,]){re.escape(n)} {re.escape(unit)}(?!\w)",
+                           lambda m, n=n, unit=unit: n + tie + unit, rewritten)
+    return rewritten
+
+
+def restore_words(original, rewritten, lang):
+    """The original's spelling of words the model writes another way at random: British or
+    American, «coste» or «costo»; and the accents that are certain: a name's («Martinez» ->
+    «Martínez») and «-ción», which no Spanish word has without it. Other dropped accents
+    are check.py's to report: «aumento» may be a word of its own."""
+    fixes = {}
+    for ours, theirs in check.spelling_changes(original, rewritten):
+        if len(theirs) > 6 or not re.search(r"ll?(?:ed|ing)$", theirs):  # «filed» is not «filled»
+            fixes[theirs] = ours
+    for full, plain in check.accents_dropped(original, rewritten, spanish=lang == "es"):
+        name = full[:1].isupper() and re.search(r"(?<![.!?¿¡«\"“:\n] )(?<!^)" + re.escape(full), original)
+        if name or (lang == "es" and plain.lower().endswith("cion")):
+            fixes[plain.lower()] = full.lower()
+
+    def back(m):
+        w = m.group(0)
+        new = fixes.get(w.lower())
+        return w if new is None else new.upper() if w.isupper() and len(w) > 1 else \
+            new[:1].upper() + new[1:] if w[:1].isupper() else new
+    return re.sub(r"[^\W\d_]+", back, rewritten) if fixes else rewritten
+
+
+def written_without_accents(original, rewritten, lang):
+    """The «-cion» words of a Spanish try: the model wrote a whole item without accents once
+    («resolucion», «generacion», «energia electrica»), and only some can be put back. An
+    original written that way itself asks for nothing."""
+    if lang != "es" or re.search(r"\w+cion\b", original):
+        return []
+    return re.findall(r"\w+cion\b", rewritten)
 
 
 def restore_percent_signs(original, rewritten):
@@ -531,12 +595,14 @@ numbers_added = check.numbers_added  # a try that invents one is never used
 
 # Problems that still leave a usable try, best first: if every try has one, the best is
 # kept and a warning says what to look at. Any other problem means the try is not used.
-SOFT = ("(symbols added)", "(AI tells)", "(number changed)", "(copied)")
+SOFT = ("(accents dropped)", "(symbols added)", "(AI tells)", "(limit changed)", "(number changed)",
+        "(copied)")
 # a try that lost, repeated or renumbered a placeholder
 PIECES = ("(term lost or repeated)", "(citation or formula lost or repeated)",
           "(Word formatting changed)", "(LaTeX changed)")
 FALLBACK_STATUS = {"(AI tells)": "fewest tells of", "(number changed)": "a figure to put back, best of",
-                   "(copied)": "least copied of", "(symbols added)": "stray symbols to remove, best of"}
+                   "(copied)": "least copied of", "(limit changed)": "a limit to put back, best of",
+                   "(accents dropped)": "accents to put back, best of", "(symbols added)": "stray symbols to remove, best of"}
 
 
 def acceptable(p, r, wanted, concepts, max_copied, max_tells=None, lang="en"):
@@ -552,11 +618,15 @@ def acceptable(p, r, wanted, concepts, max_copied, max_tells=None, lang="en"):
         return problem, 0.0
     if numbers_added(p, r):
         return "(figure added)", 0.0
+    if check.bounds_flipped(p, r):
+        return "(limit turned round)", 0.0
     share = copied_share(p, r)
     if share > max_copied:
         return "(copied)", share
-    if numbers_lost(p, r):
+    if numbers_lost(p, r) or check.percent_lost(p, r):
         return "(number changed)", share
+    if check.bound_changes(p, r):
+        return "(limit changed)", share
     if max_tells is not None and tells.score(r, lang) > max_tells:
         return "(AI tells)", share
     if symbols_added(p, r):
@@ -730,7 +800,7 @@ NUMBERED = r"\[\d+(?:\s*[,;–-]\s*\d+)*\]"
 CITATION = re.compile(
     r"\[\^[^\]\s]+\]"
     r"|" + NUMBERED + r"(?:\s*[,;–-]\s*" + NUMBERED + r")*"
-    r"|\((?=[^()]*[" + check.UPPER + r"][\w'’-])(?=[^()]*\b" + check.YEAR + r"\b)[^()]{3,250}\)"
+    r"|" + check.PARENTHETICAL +
     r"|(?<![\w$\\])\$(?=\S)[^$\n]{1,200}?(?<=\S)\$(?!\d)"
     r"|\\\(.{1,200}?\\\)")
 
@@ -801,6 +871,57 @@ def repair_brackets(shown, r):
     return YEAR_IN_SQUARE.sub(lambda m: years.get(re.sub(r"\s+", "", m.group(1)), m.group(0)), r)
 
 
+def drop_repeated_citations(r, cites):
+    """A citation written after each half of a sentence («… 37% [1] and prices rose 18.4%
+    [1]»), where the original has it once at the end: only the last is kept, as the original
+    had it. 3 of 6 tries of a real LaTeX paragraph were refused for that alone. Not across
+    two sentences: the first would lose its source, and the try is refused as before."""
+    for k in cites:
+        mark = f"[{k}]"
+        while r.count(mark) > 1:
+            a = r.find(mark)
+            b = r.find(mark, a + 1)
+            between = r[a + len(mark):b]
+            if latex.PLACEHOLDER.search(between) or re.search(r"[.!?]\s+[^\sa-z]", between):
+                break
+            r = r[:a].rstrip(" ") + r[a + len(mark):]
+    return r
+
+
+def is_citation(piece):
+    """Whether a placeholder stands for a citation and not for math, a term or a command."""
+    return bool(re.match(r"~?\\(?:[a-zA-Z]*cite|cite)[a-zA-Z]*\*?[\[{]|\[\d|\((?!\\)", piece or ""))
+
+
+def citation_numbers(pieces, cites):
+    """The placeholders of a try that stand for citations. In Word a bold word reaches the
+    model as «[2]» too, and protect_citations() sees that as a numbered citation: dropping
+    one of those would drop a word."""
+    pieces = pieces or {}
+    of_word = {f"[{k}]" for k in pieces} if cites else set()
+    return [k for k, x in (cites or pieces).items() if is_citation(x) and x not in of_word]
+
+
+def acronyms_defined_again(p, r):
+    """«a joint Markov decision process (MDP) model» -> «a joint MDP model», where this
+    paragraph of the original says only «MDP»: a paper defines an acronym once, and the
+    model spelled it out again in a list item of two real runs."""
+    here = {acr for _, acr in check.definitions(p)}
+    for long_form, acr in check.definitions(r):
+        if acr in here or not re.search(rf"(?<!\w){re.escape(acr)}s?(?!\w)", p):
+            continue
+
+        def short(m):
+            article = m.group(1) or ""
+            if article.strip().lower() in ("a", "an"):
+                ours = re.search(rf"\b([Aa]n?)\s+{re.escape(acr)}", p)
+                word = ours.group(1).lower() if ours else "an" if acr[0] in "AEFHILMNORSX" else "a"
+                article = (word.capitalize() if article[0].isupper() else word) + " "
+            return article + acr + m.group(2)
+        r = re.sub(rf"(\b[Aa]n?\s+)?{re.escape(long_form)}\s+\({re.escape(acr)}(s?)\)", short, r)
+    return r
+
+
 def restore_terms(r, terms):
     """The try with its terms back, or None if one is missing or repeated. In one pass:
     «[2] … [1]» of the original are pieces 1 and 2, and putting «[2]» back for 1 before
@@ -839,6 +960,7 @@ def one_try(p, args, concepts, lang, lead=None):
         r = r.replace("\\%", "%")  # HIP writes LaTeX's «\%» for a plain «%» now and then
     if fmt != "latex" and "$" not in shown:  # and «$B=3$» for a plain «B = 3»
         r = re.sub(r"\$([^$\n]{1,60})\$", r"\1", r)
+    r = drop_repeated_citations(r, citation_numbers(pieces, cites))
     # A try that breaks a placeholder is refused with what the model wrote, [n] and all, for
     # the refused sheet: of 12 logged tries one cited «[1]» after each half of a sentence it
     # had split, and one renumbered them «[1] [2] [3] [3]».
@@ -851,9 +973,13 @@ def one_try(p, args, concepts, lang, lead=None):
         r = restore_terms(r, cites)
         if r is None:
             return "(citation or formula lost or repeated)", 0.0, None, raw
-    r = restore_percent_signs(visible, r)
+    unaccented = written_without_accents(visible, r, lang)
+    r = acronyms_defined_again(visible, r)
+    r = restore_words(visible, restore_figure_spelling(visible, r), lang)
+    r = restore_percent_spacing(visible, restore_percent_signs(visible, r))
+    r = restore_currency_signs(visible, r)  # in LaTeX too: «\$150» reaches the model as «$150»
     if fmt != "latex":
-        r = restore_currency_signs(visible, r)
+        r = restore_ties(visible, r, "\u00a0")
     if pieces is None:
         text, plain_r = r, r
     elif fmt == "marked":
@@ -869,9 +995,12 @@ def one_try(p, args, concepts, lang, lead=None):
         text = None if latex.problem(visible, r, pieces) else latex.restore(r, pieces)
         if text is None:
             return "(LaTeX changed)", 0.0, None, raw
+        text = restore_ties(p, text, "~")
         plain_r = latex.strip_placeholders(r)
     problem, share = acceptable(plain_p, plain_r, concepts_in(plain_p, concepts), concepts,
                                 args.max_copied, args.max_tells, lang)
+    if problem is None and unaccented:
+        problem = "(accents dropped)"
     return problem, share, text, (plain_p, plain_r)
 
 
@@ -925,7 +1054,8 @@ def rewrite_unit(p, args, concepts, lang, lead=None):
             pp, pr = plain
             metric = (tells.score(pr, lang) if problem == "(AI tells)" else
                       len(numbers_lost(pp, pr)) if problem == "(number changed)" else
-                      len(symbols_added(pp, pr)) if problem == "(symbols added)" else share)
+                      len(symbols_added(pp, pr)) if problem == "(symbols added)" else
+                      len(check.bound_changes(pp, pr)) if problem == "(limit changed)" else share)
             soft.append((SOFT.index(problem), metric, text, problem))
         else:
             lost[problem] += 1
@@ -949,7 +1079,11 @@ def note(report, label, p, text, fallback, lost, lang, fmt="text"):
     elif fallback == "(AI tells)":
         report["tells"].append(f"{label} (score {tells.score(text, lang)})")
     elif fallback == "(number changed)":
-        report["numbers"].append(f"{label} ({', '.join(numbers_lost(p, text))})")
+        report["numbers"].append(f"{label} ({', '.join(numbers_lost(p, text) + check.percent_lost(p, text))})")
+    elif fallback == "(limit changed)":
+        report["limits"].append(f"{label} ({'; '.join(check.bound_changes(p, text))})")
+    elif fallback == "(accents dropped)":
+        report["accents"].append(label)
     elif fallback == "(symbols added)":
         report["symbols"].append(f"{label} ({' '.join(symbols_added(p, text))})")
     elif text == p:
@@ -968,6 +1102,8 @@ def write_refused(path, output, refused):
              "is too strict for the concepts file (add the synonym with | or drop the word); "
              "one it really lost is the guard doing its job. Never paste a refused try in: "
              "redo the paragraph with --only (and --part).", ""]
+    if output.endswith((".tex", ".docx")):
+        lines += ["A try that kept its citations, formulas and formatting is shown without them.", ""]
     for label, original, tries in refused:
         lines += [f"## {label}", ""]
         often = collections.Counter(c for _, _, missing, _ in tries for c in missing)
@@ -1203,13 +1339,25 @@ def redo_part(i, p, current, entry, args, concepts, lang, report):
 def run_paragraphs(args, frame, paragraphs, kept, only, concepts, lang):
     output, t0 = [], time.time()
     fmt = getattr(args, "fmt", "text")
-    report = {"untouched": [], "copied": [], "tells": [], "numbers": [], "symbols": []}
+    report = {"untouched": [], "copied": [], "tells": [], "numbers": [], "symbols": [],
+              "limits": [], "accents": []}
     sidecar = args.output + ".parts.json"
     try:
         with open(sidecar, encoding="utf-8") as fh:
             saved = json.load(fh)
     except (OSError, ValueError):
         saved = {}
+    refused = args.output + ".refused.md"
+
+    def keep_records():
+        """The parts and the refused tries so far: a run that is cut loses neither."""
+        saved.update(report.get("parts", {}))
+        if saved or os.path.isfile(sidecar):
+            with open(sidecar, "w", encoding="utf-8") as fh:
+                json.dump(saved, fh, ensure_ascii=False, indent=1)
+        if report.get("refused"):
+            write_refused(refused, args.output, report["refused"])
+
     for i, p in enumerate(paragraphs, 1):
         if kept is not None and i not in only:
             output.append(kept[i - 1])
@@ -1242,13 +1390,11 @@ def run_paragraphs(args, frame, paragraphs, kept, only, concepts, lang):
         # saves after every paragraph
         blocks.write(args.output, blocks.unparse(frame, output + (kept or paragraphs)[i:]),
                      getattr(args, "template", None) or args.original)
+        keep_records()
         print(f"Paragraph {i} of {len(paragraphs)}: {status} ({time.time() - t0:.0f} s)", flush=True)
 
-    if report.get("parts"):
-        saved.update(report["parts"])
-    if saved and not args.candidates:  # candidates change nothing, a --take made meanwhile included
-        with open(sidecar, "w", encoding="utf-8") as fh:
-            json.dump(saved, fh, ensure_ascii=False, indent=1)
+    if not args.candidates:  # candidates change nothing, a --take made meanwhile included
+        keep_records()
     if getattr(args, "part", None) is not None and not args.candidates:
         blocks.write(args.output, blocks.unparse(frame, output),
                      getattr(args, "template", None) or args.original)
@@ -1257,11 +1403,8 @@ def run_paragraphs(args, frame, paragraphs, kept, only, concepts, lang):
               "joined and inside the whole text, then adopt one with --take N=FILE.")
         return 0
     print(f"\nWritten: {args.output}")
-    refused = args.output + ".refused.md"
-    if report.get("refused"):
-        write_refused(refused, args.output, report["refused"])
-    elif only is None and os.path.isfile(refused):  # a full run with nothing refused
-        os.remove(refused)
+    if only is None and not report.get("refused") and os.path.isfile(refused):
+        os.remove(refused)  # a full run with nothing refused: the file is an earlier run's
     if report["untouched"]:
         print("WARNING: kept as the original, why in brackets: " + "; ".join(report["untouched"])
               + ". A concept named there: check its spelling in the concepts file"
@@ -1283,6 +1426,14 @@ def run_paragraphs(args, frame, paragraphs, kept, only, concepts, lang):
     if report["numbers"]:
         print("WARNING: every try dropped or changed a figure; the closest was kept. Put the "
               "figure back by hand (a one-word fix): " + "; ".join(report["numbers"]) + ".")
+    if report["limits"]:
+        print("WARNING: every try changed a limit on a figure; the closest was kept. Put it back "
+              "by hand («less than», «al menos»: a fix of one to three words): "
+              + "; ".join(report["limits"]) + ".")
+    if report["accents"]:
+        print("WARNING: every try was written without accents. Those of «-ción» and of names are "
+              "back; read for the others («energia») and put them back: "
+              + "; ".join(report["accents"]) + ".")
     if report["symbols"]:
         print("WARNING: every try added markup the original does not have; the cleanest was "
               "kept. Delete the stray symbols by hand: " + "; ".join(report["symbols"]) + ".")

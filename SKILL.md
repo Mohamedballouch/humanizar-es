@@ -2,7 +2,7 @@
 name: humanize-research
 description: Rewrites AI-generated text and research papers (English or Spanish) so AI detectors read it as human, saying exactly the same thing: every figure, citation and quotation kept. A local base model without chat training (Qwen3-4B-Base + HIP, llama.cpp) rewrites each paragraph; scripts guard fidelity (concepts, figures, quotes, references, links, LaTeX placeholders), rebuild the rhythm (join.py --pauses 2), flag AI tells (tells.py) and select candidates for what a detector still flags. Measured at 0% in Grammarly, 0% in ZeroGPT and 0% AI in GPTZero on a test essay. Takes text, Markdown, LaTeX papers, Word theses and reports (.docx) and PDF (convert.py). Use when asked to "humanize" text or a paper, "make it not detectable as AI", "pass Grammarly/GPTZero/Turnitin", "remove AI tells", or in Spanish "humaniza este texto", "que no lo detecte el detector de IA".
 metadata:
-  version: "5.11.0"
+  version: "5.12.0"
   languages: en, es
   evidence: references/evidence.md
 ---
@@ -230,15 +230,17 @@ python3 <skill>/scripts/rewrite.py 00-original.txt -o 01-rewritten.txt --concept
 
 At the end it reports which paragraphs it left as the original and the concept they kept
 losing (check its spelling in `concepts.txt`), and which ones copied long stretches of the
-original in every try. What each refused try wrote is saved in `01-rewritten.txt.refused.md`,
+original in every try. What each refused try wrote is saved in `01-rewritten.txt.refused.md`
+as the run goes (in a long one, read it before the end: a concept that is too strict costs
+every paragraph that has it),
 with **every** concept it lost (the report names only one per try) and whether anything else
 was wrong with it: read it to tell a concept really lost (a hedge dropped, «effectiveness»
 turned into «efficiency») from an ordinary word the model put a faithful synonym for, and
 change the concepts file, not the text; never paste a refused try in. The run names the
 concepts that were the only thing wrong in a try: those keep the original there. A try
 refused for a citation or a formula is shown with its `[n]` as the model wrote them (one
-repeated after each half of a split sentence, or renumbered): nothing to change in the
-concepts for those; more `--tries` gets past them. Rerun only those paragraphs, with more `--tries`. A **long
+repeated in two sentences, or renumbered): nothing to change in the concepts for those;
+more `--tries` gets past them. A citation repeated inside one sentence is repaired. Rerun only those paragraphs, with more `--tries`. A **long
 paragraph** (over 150 words, like an abstract) that fails every try is redone on its own in
 runs of whole sentences, each guarded, and put back as **one** paragraph; for a shorter one
 that keeps losing terms, `--only 3 --max-words 100` does the same. A try that adds markup
@@ -248,8 +250,12 @@ rewrite keeps the original's paragraphs, and `check.py` fails when their number 
 figure (a year, an amount, a percentage) is retried; if every try does, the closest is kept
 and the report names the figure to put back: that is a one-word fix. A currency sign the
 model dropped («$150 billion» came back as «150 billion» in 6 of 12 logged tries) is put
-back, as the `%` is, unless the currency came back in words («150 billion dollars»). A try that changes a
-URL, a link or `inline code` is never used. List items are reported as `3.2` (paragraph 3,
+back, as the `%` is, unless the currency came back in words («150 billion dollars»). So is
+the original's way of writing each figure («18.4» -> «18,4», «150 mil» -> «150 000», «37%»
+-> «37 %»), its spelling («optimisation», «costo» for «coste»), the accents of names and of
+«-ción», the unbreakable space of «500~kW», and an acronym the model defines again. A try that turns a limit into a value («less than 0.5%» -> «0.5%») or writes
+Spanish without accents is retried; if every try does it, the closest is kept and the report
+says what to put back. A try that changes a URL, a link or `inline code` is never used. List items are reported as `3.2` (paragraph 3,
 item 2); `--only` takes the paragraph number.
 
 ### 6. Review and fix, BEFORE joining (blocking)
@@ -262,8 +268,10 @@ Besides concepts and negations, it lists the figures of the original missing fro
 rewrite: put each one back (a one-word fix) unless it was written out on purpose. A figure
 keeps its minus sign («-0.7» that became «0.7» is a lost figure: the result flipped). It
 also lists words switched between British and American spelling («optimization» ->
-«optimisation»): put the original's spelling back, one word each, and it fails if the number
-of paragraphs changed.
+«optimisation») or between Spain's and America's («coste» -> «costo»), and words that lost
+their accent («energía» -> «energia»): put the original's back, one word each. Where one
+accent is gone, read the rest of the sentence for others: the model drops them all at once.
+It fails if the number of paragraphs changed.
 
 Then scan it for tells of AI writing:
 
@@ -305,7 +313,8 @@ that redoes it. Typical slips:
 - a changed detail ("many" → "the majority"; "physical office" → "fixed schedule");
 - an inverted or overstated idea ("were forced to work from home" where it said "split
   their time"; «renunciar al pragmatismo» for «resignarse al pragmatismo»);
-- wrong gender, number or date («siglo X»);
+- wrong gender, number or date («siglo X»; «Ruiz y Navarro (2022) estudia», «un modelo
+  conjunta»: Spanish agreement slips more than English);
 - a lost `%` written in words ("sixty percent" → "60"), a typo or a dropped accent;
 - a sentence that doesn't make sense.
 
@@ -354,7 +363,7 @@ python3 <skill>/scripts/join.py 01-rewritten.txt -o 02-final.txt --concepts conc
 
 It detects English or Spanish (force it with `--lang en|es`). If it warns about words it
 lowercased, check which are proper names; add them to `concepts.txt` and run it again. The
-authors of a narrative citation («Zhang et al. (2021) schedule…») and a numbered part of
+authors of a narrative citation («Zhang et al. (2021) schedule…», «Hu and Chen [13]») and a numbered part of
 the paper («Section 2», «Fig. 3», «Tabla 1») keep their capital on their own.
 For an abstract or any paragraph over ~150 words, add `--words-per-period 55`: `--pauses 2`
 alone gave a 300-word abstract a 150-word sentence (not measured against detectors).

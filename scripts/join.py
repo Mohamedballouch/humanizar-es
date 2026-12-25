@@ -173,11 +173,7 @@ def keeps_capital(word, proper):
 
 # «Section 2 reviews…», «Fig. 3 shows…», «Table 1 lists…»: a numbered part of the paper
 # keeps its capital after a join; a real run wrote «… as follows and section 2 describes».
-REFERENCE = re.compile(
-    r"(?:Sections?|Secs?\.|Figures?|Figs?\.|Tables?|Equations?|Eqs?\.|Chapters?|Appendix|"
-    r"Appendices|Algorithms?|Theorems?|Lemmas?|Propositions?|Corollary|Definitions?|Listings?|"
-    r"Secci[oó]n|Secciones|Figuras?|Tablas?|Ecuaci[oó]n|Ecuaciones|Cap[ií]tulos?|Ap[eé]ndices?|"
-    r"Anexos?|Algoritmos?|Teoremas?|Lemas?)\s+\(?(?:\d|[IVXLC]+\b|[A-Z]\b)")
+REFERENCE = re.compile(r"(?:" + check.PART_LABELS + r")\s+\(?(?:\d|[IVXLC]+\b|[A-Z]\b)")
 
 
 def opens_with_name(s, word, proper):
