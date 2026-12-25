@@ -3,6 +3,7 @@
 
   python3 scripts/fix.py 01-rewritten.docx 4 "the majority" "many"
   python3 scripts/fix.py 01-rewritten.docx 4 --show
+  python3 scripts/fix.py 01-rewritten.docx --log
 
 A fix puts back what the model changed: a figure, a term, the original's spelling, a
 dropped «not». Anything larger is refused: a paragraph that needs more is regenerated
@@ -15,6 +16,11 @@ prints it, where [1], [2]… stand for what a fix may not change: a word in ital
 a citation, a link, an equation, a footnote. A fix keeps each of those exactly once. The
 rest of the file is kept as it is, and a paragraph rewritten in parts keeps its parts
 record (…parts.json), so `rewrite.py --only N --part K` still works after it.
+
+Every fix is written down next to the file (…fixes.json), and --log prints the ones still
+in the text, with the words written by hand in all: the list of fixes to hand over with the
+text, which no one has to remember through a thesis. A fix whose words are gone (the
+paragraph was regenerated, or the file joined again) is counted apart.
 
 Plain text, Markdown, LaTeX (.tex) and Word (.docx). Standard library only.
 """
@@ -97,13 +103,79 @@ def update_parts(path, n, old, new):
     return note
 
 
+def record(path, n, old, new, words):
+    """Adds the fix to the list kept next to the file."""
+    sidecar = path + ".fixes.json"
+    try:
+        with open(sidecar, encoding="utf-8") as fh:
+            saved = json.load(fh)
+    except (OSError, ValueError):
+        saved = []
+    saved.append({"paragraph": n, "old": old, "new": new, "words": words})
+    with open(sidecar, "w", encoding="utf-8") as fh:
+        json.dump(saved, fh, ensure_ascii=False, indent=1)
+
+
+def forget(path, numbers=None, within=None):
+    """Drops from the list the fixes of the paragraphs that were written again (rewrite.py
+    --only, --take, a new join); every fix with numbers None. With `within`, the text of the
+    part that was redone, only the fixes whose words were in it."""
+    sidecar = path + ".fixes.json"
+    try:
+        with open(sidecar, encoding="utf-8") as fh:
+            saved = json.load(fh)
+    except (OSError, ValueError):
+        return
+    kept = [f for f in saved if numbers is not None and (
+        f.get("paragraph") not in numbers or (within is not None and f.get("new", "") not in within))]
+    if kept == saved:
+        return
+    if kept:
+        with open(sidecar, "w", encoding="utf-8") as fh:
+            json.dump(kept, fh, ensure_ascii=False, indent=1)
+    else:
+        os.remove(sidecar)
+
+
+def log(path, paragraphs, fmt):
+    """Prints the fixes of the file that are still in its text; returns their number."""
+    try:
+        with open(path + ".fixes.json", encoding="utf-8") as fh:
+            saved = json.load(fh)
+    except (OSError, ValueError):
+        saved = []
+    here, gone = [], 0
+    for f in saved:
+        n = f.get("paragraph", 0)
+        if 1 <= n <= len(paragraphs) and f.get("new", "") in shown(paragraphs[n - 1], fmt):
+            here.append(f)
+        else:
+            gone += 1
+    if not here:
+        print(f"No fixes in {path}" + (f" ({gone} made before are no longer in the text)."
+                                       if gone else "."))
+        return 0
+    for f in here:
+        print(f"- paragraph {f['paragraph']}: «{f['old']}» -> «{f['new']}»")
+    total = sum(f.get("words", 0) for f in here)
+    text = sum(len(blocks.prose_of(p, fmt).split()) for p in paragraphs)
+    print(f"{len(here)} fix{'es' * (len(here) > 1)}, {total} word{'s' * (total > 1)} by hand "
+          f"in a text of {text}"
+          + (f"; {gone} made before are no longer in the text (a paragraph regenerated, or "
+             "the file joined again)" if gone else "") + ".")
+    return len(here)
+
+
 def main():
     ap = argparse.ArgumentParser(description="One to three words of one paragraph, replaced.")
     ap.add_argument("file", help="the version to fix (01-rewritten, or 02-final for a connector)")
-    ap.add_argument("paragraph", type=int, help="its number, as rewrite.py and review.py give it")
+    ap.add_argument("paragraph", type=int, nargs="?",
+                    help="its number, as rewrite.py and review.py give it")
     ap.add_argument("old", nargs="?", help="the words to replace, exactly as they are")
     ap.add_argument("new", nargs="?", help="what they become")
     ap.add_argument("--show", action="store_true", help="print the paragraph as a fix sees it")
+    ap.add_argument("--log", action="store_true",
+                    help="print the fixes made to the file that are still in its text")
     args = ap.parse_args()
 
     fmt = blocks.format_of(args.file)
@@ -113,7 +185,13 @@ def main():
         print(f"ERROR: {e}", file=sys.stderr)
         return 2
     frame, paragraphs = blocks.parse(text, fmt)
+    if args.log:
+        log(args.file, paragraphs, fmt)
+        return 0
     n = args.paragraph
+    if n is None:
+        print("ERROR: give the paragraph's number, or --log", file=sys.stderr)
+        return 2
     if not 1 <= n <= len(paragraphs):
         print(f"ERROR: {args.file} has paragraphs 1 to {len(paragraphs)}", file=sys.stderr)
         return 2
@@ -141,6 +219,7 @@ def main():
     paragraphs[n - 1] = fixed
     blocks.write(args.file, blocks.unparse(frame, paragraphs), args.file)
     print(f"Paragraph {n}: «{args.old}» -> «{args.new}» ({words} word{'s' * (words > 1)})")
+    record(args.file, n, args.old, args.new, words)
     note = update_parts(args.file, n, args.old, args.new)
     if note:
         print(note)

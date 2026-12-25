@@ -1,5 +1,159 @@
 # Changelog
 
+## 5.12.0 — December 25, 2026
+
+**What the same paper in Spanish and in LaTeX showed: figures refused for how they were
+written, decimal commas and accents lost, and authors cited by number** (references/evidence.md
+§2j).
+
+- **A figure is its value, however it is written**: «150 000 millones» (thousands after a
+  space, as Spanish and the SI write them) was read as «150» and «000», so «150.000»,
+  «150000» and «150 mil» were refused as added figures; so was «37 por ciento», for its
+  «ciento». A paragraph of a Spanish paper stayed as the original after six tries: five had
+  a figure «added» that was the original's written another way (three of them had lost a
+  term as well).
+- **Figures and spelling come back as the original writes them**: «18.4» -> «18,4», «2000» ->
+  «2.000», «37%» -> «37 %», «150 mil» -> «150 000»; «optimisation» -> «optimization», «costo»
+  -> «coste» (new pairs for Spain and America); the accents of names («Martinez») and of
+  «-ción»; the unbreakable space of «500~kW». The Spanish paper had come back with «1,2 MWh» and «0.5 %» in one paragraph.
+- **A citation repeated in one sentence is kept once**: «… 37% [1] and prices rose 18.4%
+  [1]», where the original cites once for both, was 3 of the 6 refused tries of a LaTeX
+  paragraph. The last one stays, as the original has it. Across two sentences the try is
+  refused as before: the first would lose its source.
+- **An acronym is not defined again**: «a joint MDP model» came back as «a joint Markov
+  decision process (MDP) model» in the list of two runs; where the original's paragraph says
+  only the acronym, so does the rewrite.
+- **Accents dropped** are reported by `check.py`: the words the original writes only with
+  their accent («energia») and «-cion», which no Spanish word has. The model wrote a whole
+  list item without accents, and since concepts and figures ignore them, nothing showed. A
+  try written that way is retried. A form that is a word of its own («un aumento») is not
+  reported.
+- **A try that changes a limit on a figure is retried** («less than 0.5%» -> «0.5%»: it
+  happened in both languages, in the paragraph with the results). If every try does it, the
+  closest is kept and the report says which limit to put back; candidates that do it are
+  discarded. A limit turned round («at least 12%» -> «less than 12%») is never used.
+- **Limits**: «más del 95 %», «más allá de», «hasta», «superior al», «al menos de un», «past
+  20 machines», «as many as», the «at most» of «5 and at most 9» on the 9, and «under 20 machines» as an answer to «fewer than 20 machines».
+- **A lost %** counts as a lost figure in `check.py` and `review.py`, as a lost currency sign
+  does, unless it came back in words or at the end of a range («from 12 to 41%»).
+- **Authors cited by number or `\cite`** («Zhang et al. [12]», «Hu and Chen~\cite{…}») are
+  names, as those with a year were: a try that drops one is refused, and `join.py` no longer
+  writes «… and zhang et al. [12]».
+- **Concepts in Spanish**: every word of a term may be plural («red neuronal» finds «redes
+  neuronales»), and «generadores diésel» finds «generadores de diésel».
+- **`check.py --list`** leaves out the names inside a citation in brackets, which the model
+  cannot change, and «Section», «Sección» or «Fig».
+- **A run that is cut keeps its records**: the refused tries and the parts record
+  (`--part`) are written after every paragraph, as the text is; they were written at the end,
+  so a thesis run that was cut lost both.
+- **Currency signs in LaTeX** too: «\$150» reaches the model as «$150», so it is put back.
+
+## 5.11.0 — December 25, 2026
+
+**What a paper's introduction showed: a dropped «$», a limit turned into a value, negation
+flags that were synonyms, and a join that lowercased a cited author** (references/evidence.md
+§2i).
+
+- **A currency sign the model drops is put back**, as the `%` already was: «$150 billion»
+  came back as «150 billion» in 6 of 12 logged tries, and the figure was there, so every
+  check passed. `rewrite.py` gives the sign back unless the currency came back in words
+  («150 billion US dollars»), and a sign that is lost counts as a lost figure in `check.py`
+  (it fails) and `review.py` (FIGURES). Not in LaTeX, where the sign is `\$`.
+- **LIMIT: a limit on a figure that is gone or new.** «throughput decreases by less than
+  0.5%» came back as «with only a 0.5% reduction in throughput» and nothing flagged it.
+  `check.py`, `review.py` and the candidates' flags now name it; «less than», «at most»,
+  «up to», «no more than», «0.5% or less» are one limit and «more than», «at least»,
+  «beyond», «exceeds» the other, in English and Spanish. «over» and «under» count only
+  before a percentage or an amount («averaged over 10 runs» is not a limit).
+- **A negation that stayed with another word after it is not a flag**: «cannot react» ->
+  «cannot respond», «without lowering» -> «without reducing», «not require» -> «not rely»
+  were three of the five NEGATION flags of the run. The same negation word followed in its
+  sentence by a word both versions have is the same negation, unless the two next words
+  pull in opposite directions («not increase» -> «not decrease»). `check.py` now compares
+  negations paragraph by paragraph, and «sin embargo» and «no obstante» are connectors.
+- **Hedges**: the words for «approximately» before a figure («about», «around», «nearly»,
+  «some»…) count, and count as one, so «roughly 37%» -> «about 37%» drops nothing and
+  «roughly 37%» -> «37%» does; «estimated» and «imply» are hedges too.
+- **A definition in the plural is found in the singular**: a try was refused for «battery
+  energy storage system (BESS)» where the original had «systems».
+- **The refused sheet says more**: every concept a try lost (the report named only the
+  first in the alphabet), whether anything else was wrong with it, per concept in how many
+  tries it was the only thing wrong, and, for a try that broke a citation or a formula, what
+  the model wrote with its `[n]`. The run's warning names the concepts that alone kept the
+  original there.
+- **Candidates say how long they came out** («129 words (+4)») and rank by flags, tells,
+  then length: an abstract has a word limit, and the model tends to write longer.
+- **`join.py`** keeps the capital of the authors of a narrative citation («… and Zhang et
+  al. (2021) schedule») and of a numbered part of the paper («Section 2», «Fig. 3», «Tabla
+  1»), and joins with «;» before more introductory phrases («Between 2019 and 2023, …»,
+  «Compared with…», «Due to…»).
+- **`check.py --list` reads only the prose that is rewritten**: headings, tables,
+  quotations and the references are copied as they are, so their names cannot be lost (61
+  entries -> 33 on the paper). A paragraph's first word after a heading is no longer taken
+  for a name, and a formula in brackets is not a term.
+- **`fix.py` writes every fix down** next to the file, and `--log` prints those still in the
+  text with the words written by hand in all: the list of fixes of step 8, which through a
+  thesis nobody remembers. `rewrite.py --only`, `--take` and a new join drop the fixes of
+  what they write again.
+
+## 5.10.0 — December 24, 2026
+
+**What a second journal abstract showed: concepts too strict, a negation that negated
+nothing, and joins that read badly** (references/evidence.md §2h).
+
+- **Refused tries are saved.** When every try of a paragraph or a part is refused and the
+  original is kept, `rewrite.py` writes what each try said, and why it was refused, to
+  `<output>.refused.md`, and its warning names the file. On the abstract, part 1 stayed as
+  the original in every try for «framework» and «improv*»: the tries had «approach» and
+  «enhancing», faithful synonyms, and nothing showed it. In another run the file showed the
+  guard right: «is expected to reduce» -> «which will reduce», «if not improving» dropped.
+  A full run with nothing refused removes it.
+- **Phrases that negate nothing are not negations**: «not only» (and «not just», «not
+  merely»), «X, if not Y», «whether or not», «no solo». The review flagged «maintaining, if
+  not improving,» -> «maintain or improve» as a lost «not improving», and a candidate that
+  drops «not only… but also», a stock tell, was ranked down for a lost negation. A
+  conditional «if not treated, …» still counts.
+- **«expected to» is a hedge** (and «anticipated to», «se espera», «se prevé»,
+  «previsiblemente»): a version that drops it makes a firmer claim, in `check.py`,
+  `review.py` and the candidates' flags.
+- **`join.py --pauses`: a sentence that opens with a subordinate clause or an introductory
+  phrase joins with «;»**, never «and» or «y»: «…; while its application…», «…; in this
+  paper, a…». The other joins draw from the same rotation as before.
+- **`check.py --list`** keeps terms of art whole («Deep Q-Learning», «COVID-19»; it gave
+  «Double Deep», «Deep» and «Learning»), lists hyphenated terms («decision-making»), no
+  longer offers the last word as a variant of a term the text defines with an acronym
+  («Process» for «Markov Decision Process (MDP)») or of a hyphenated one, and names words
+  split by a hyphen and a space («non- emergency», a PDF's line break).
+- **SKILL.md**: leave ordinary words out of the concepts file and keep the hedges a claim
+  rests on; read the refused tries before changing anything; the «;» rule of the joins.
+
+## 5.9.0 — December 24, 2026
+
+**Installing where there is no brew and the network is filtered: Linux servers, containers
+and cloud sessions.**
+
+- **`install_model.py --build-llama`** clones llama.cpp and builds `llama-completion` and
+  `llama-server` for the CPU from source into the model folder
+  (`~/.cache/humanizar-es/hip/llama.cpp`), where `rewrite.py` finds them after the PATH and
+  winget's folder. It needs git, cmake and a C++ compiler and says which are missing;
+  `--llama-ref v1.2.0` pins a version, and git's and cmake's output goes to a log whose end
+  is printed if a step fails. Found in a cloud session: Linux without Homebrew, where the
+  installer's only advice was `brew install llama.cpp`. Measured there on 4 cores: 4.5
+  minutes and 385 MB, clone included.
+- **A connection the network refuses is not retried, and it is named.** The same session's
+  proxy refused huggingface.co with a 403: the installer printed «connection dropped» three
+  times and then «Check the connection and run it again», which pointed at the wrong fix.
+  Now a 403 or a 407 stops the download at once, naming the host that refused (followed
+  through the redirect: Hugging Face sends the file from a host under `hf.co`), the hosts to
+  allow, and the ways around it: `HF_ENDPOINT`, `HUMANIZE_BASE_MODEL`, or the file copied in
+  from another computer, checked by its sha256. A 403 from the proxy is put on the network;
+  one inside the connection, where a proxy that reads HTTPS answers too, may be the server's,
+  and is said so; a 407 asks for the proxy's login in `HTTPS_PROXY`. A dropped connection is
+  still retried.
+- **SKILL.md**, step 4: when to offer `--build-llama`, and what to tell the user when the
+  network refuses a host (the hosts, where to allow them, and not to stand in by rewriting
+  the text yourself). Both READMEs list the hosts the installer reaches.
+
 ## 5.8.0 — October 29, 2026
 
 **Theses and reports in Word, and what 12 logged real-model tries showed.**

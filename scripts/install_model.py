@@ -9,6 +9,9 @@ Works the same on macOS, Linux and Windows (no extra packages).
 Needs llama.cpp:
   macOS and Linux:  brew install llama.cpp
   Windows:          winget install llama.cpp   (and open a new terminal afterwards)
+  no brew or winget (a Linux server, a cloud session): --build-llama clones llama.cpp and
+  builds llama-completion and llama-server from source into the model folder (git, cmake
+  and a C++ compiler; about 5 minutes on 4 cores). rewrite.py finds them there.
 
 Already have Qwen3-4B-Base? Point HUMANIZE_BASE_MODEL at its .gguf (any quantization):
 only the 280 MB adapter is downloaded, and the file is checked to be Qwen3-4B. A model in
@@ -21,7 +24,9 @@ Destination: $HUMANIZE_MODEL_DIR or ~/.cache/humanizar-es/hip. If the
 files are already there, it only verifies them. If it gets cut off, run it again: it
 resumes where it stopped. It checks the free space first. Where huggingface.co is
 blocked, HF_ENDPOINT points it to a mirror (the same variable huggingface_hub uses);
-the sha256 check still applies.
+the sha256 check still applies. A connection the network refuses (a proxy's or a
+firewall's 403 or 407, as in a sandboxed cloud session) is not retried: it names the hosts
+to allow, Hugging Face's download host included, and the ways around it.
 
 It runs on the CPU. HUMANIZE_GPU=1 runs it on the GPU, and this checks that llama.cpp
 sees one: a build for the CPU alone does not (rebuild it with -DGGML_VULKAN=ON for most
@@ -33,16 +38,19 @@ the model fails here, with its error, and not in the middle of a text (--no-test
 
 usage:
   python3 scripts/install_model.py        (on Windows: python or py)
+  python3 scripts/install_model.py --build-llama
 """
 import argparse
 import hashlib
 import os
+import re
 import shutil
 import struct
 import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -56,6 +64,7 @@ BASE_URL = HF + "/mradermacher/Qwen3-4B-Base-GGUF/resolve/main/Qwen3-4B-Base.Q8_
 BASE_SHA = "4498bfc249d7597bef6e4bff1637c4cb9c6434974cada81b68a26974e23be977"
 ADAPTER_URL = "https://github.com/ervin-mo/humanizar-es/releases/download/modelo-hip/hip-qwen3-4b-base-q8_0.gguf"
 ADAPTER_SHA = "2f120a1f9e1f7d97e5a011a13c6dde127ce08c12edc96efba4bf97542ffdd99c"
+LLAMA_REPO = "https://github.com/ggml-org/llama.cpp"
 CHUNK = 1 << 20
 SIZES = {rewrite.BASE: 4.4e9, rewrite.ADAPTER: 0.3e9}  # rounded up, for the space check
 
@@ -66,6 +75,67 @@ def sha256(path):
         for piece in iter(lambda: fh.read(CHUNK * 8), b""):
             h.update(piece)
     return h.hexdigest()
+
+
+class Redirects(urllib.request.HTTPRedirectHandler):
+    """Remembers every URL a download is sent on to: Hugging Face answers from a CDN host,
+    and a refusal must name the host that was refused."""
+
+    def __init__(self, seen):
+        self.seen = seen
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        self.seen.append(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def refused(error):
+    """(status, by_proxy) when the network refused the connection, so that retrying cannot
+    help: a proxy that would not open the tunnel (urllib's «Tunnel connection failed: 403»),
+    or a 403 or 407 answer. None for anything else, which is worth retrying."""
+    m = re.search(r"Tunnel connection failed: (\d{3})", str(error))
+    if m:
+        return int(m.group(1)), True
+    if isinstance(error, urllib.error.HTTPError) and error.code in (403, 407):
+        return error.code, error.code == 407
+    return None
+
+
+# Where the first host sends the file on, for a refusal that came before the redirect.
+SENT_ON_TO = {"huggingface.co": "its download host under hf.co (such as us.aws.cdn.hf.co)",
+              "github.com": "release-assets.githubusercontent.com"}
+
+
+def refusal_message(name, seen, status, by_proxy):
+    """What to tell the user when the network refuses a download: which host, why retrying
+    will not help, which hosts to allow (or, on a 407, the proxy's login) and the ways around
+    it. A 403 inside the connection may come from the server or from a proxy that reads
+    HTTPS, so it is not blamed on the network alone."""
+    hosts = list(dict.fromkeys(urllib.parse.urlsplit(u).hostname for u in seen))
+    if status == 407:
+        what = f"the proxy refused the connection to {hosts[-1]} (407)"
+        cause = "it asks for a login"
+        ways = ["give the proxy its login in HTTPS_PROXY (http://user:password@host:port), "
+                "then run this again"]
+    else:
+        if by_proxy:
+            what = f"the network refused the connection to {hosts[-1]} ({status} from the proxy)"
+            cause = "a firewall or a sandbox's network policy blocks it"
+        else:
+            what = f"{hosts[-1]} refused the download ({status})"
+            cause = "a filtering proxy, a firewall or the server itself refuses it"
+        allow = " and ".join(hosts)
+        if len(hosts) == 1 and hosts[0] in SENT_ON_TO:
+            allow += " and " + SENT_ON_TO[hosts[0]]
+        ways = [f"allow {allow} in that network's settings (in a cloud session, the "
+                "environment's network access), then run this again"]
+    if name == rewrite.BASE:
+        ways += ["set HF_ENDPOINT to a Hugging Face mirror this network reaches",
+                 "copy a Qwen3-4B-Base .gguf here and set HUMANIZE_BASE_MODEL to it"]
+    ways += [f"download {seen[0]} on another computer and copy it into {rewrite.MODEL_DIR} "
+             f"as {name} (it is checked by its sha256)"]
+    return (f"ERROR: {what}, so {name} cannot be downloaded from here, and retrying will not "
+            f"help: {cause}. Either:\n" + "\n".join("  - " + w for w in ways))
 
 
 def download(name, url, sha, tries=3):
@@ -86,8 +156,9 @@ def download(name, url, sha, tries=3):
         req = urllib.request.Request(url, headers={"User-Agent": "humanize-research"})
         if have:
             req.add_header("Range", f"bytes={have}-")
+        seen = [url]
         try:
-            with urllib.request.urlopen(req, timeout=60) as r:
+            with urllib.request.build_opener(Redirects(seen)).open(req, timeout=60) as r:
                 if have and r.status != 206:  # the server does not resume: from scratch
                     have = 0
                 total = have + int(r.headers.get("Content-Length") or 0)
@@ -111,9 +182,15 @@ def download(name, url, sha, tries=3):
         except urllib.error.HTTPError as e:
             if e.code == 416 and have:  # it was already complete
                 break
+            why = refused(e)
+            if why:
+                sys.exit(refusal_message(name, seen, *why))
             print(f"\n  HTTP error {e.code}; retry {attempt} of {tries} ...", flush=True)
             time.sleep(3)
         except OSError as e:
+            why = refused(e)
+            if why:
+                sys.exit(refusal_message(name, seen, *why))
             print(f"\n  connection dropped ({e}); retry {attempt} of {tries} ...", flush=True)
             time.sleep(3)
     else:
@@ -242,6 +319,71 @@ def gpu_devices():
     return None
 
 
+def missing_build_tools():
+    """What --build-llama needs and this computer lacks. On Windows cmake finds Visual
+    Studio's compiler itself, so only git and cmake are looked for there."""
+    tools = [("git", ("git",)), ("cmake", ("cmake",))]
+    if os.name != "nt":
+        tools.append(("a C++ compiler", ("c++", "g++", "clang++")))
+    return [what for what, names in tools if not any(shutil.which(n) for n in names)]
+
+
+def build_commands(src, jobs, ref=None):
+    """Clone llama.cpp (unless src already holds a clone) and build the two tools the skill
+    runs, for the CPU. To build for a GPU, add -DGGML_VULKAN=ON or -DGGML_CUDA=ON to the
+    first cmake line and run the two cmake lines by hand (README, «Have a GPU?»)."""
+    cmds = []
+    if not os.path.isdir(os.path.join(src, ".git")):
+        cmds.append(["git", "clone", "--depth", "1"] + (["--branch", ref] if ref else [])
+                    + [LLAMA_REPO, src])
+    build = os.path.join(src, "build")
+    cmds.append(["cmake", "-S", src, "-B", build, "-DCMAKE_BUILD_TYPE=Release",
+                 "-DLLAMA_CURL=OFF", "-DLLAMA_BUILD_TESTS=OFF"])
+    cmds.append(["cmake", "--build", build, "--config", "Release", "-j", str(jobs),
+                 "--target", "llama-completion", "llama-server"])
+    return cmds
+
+
+def build_llama(ref=None, run=subprocess.run):
+    """llama.cpp built from source into the model folder, for a computer without brew or
+    winget: the llama-completion it built (or found already there), or None after saying
+    why not. The output of git and cmake goes to a log next to it, whose end is printed if
+    a step fails."""
+    found = rewrite.llama_binary()
+    if found:
+        print(f"llama.cpp is already there: {found}")
+        return found
+    missing = missing_build_tools()
+    if missing:
+        print("ERROR: --build-llama needs " + ", ".join(missing) + ". On Ubuntu or Debian: "
+              "sudo apt install git cmake build-essential; on Fedora: sudo dnf install git "
+              "cmake gcc-c++.")
+        return None
+    src = rewrite.built_llama_dir()
+    os.makedirs(os.path.dirname(src), exist_ok=True)
+    if shutil.disk_usage(os.path.dirname(src)).free < 1e9:
+        print(f"ERROR: building llama.cpp needs about 1 GB free in {os.path.dirname(src)}.")
+        return None
+    log = src + "-build.log"
+    print(f"Building llama.cpp from source in {src}: about 5 minutes on 4 cores. "
+          f"Progress goes to {log}.", flush=True)
+    with open(log, "w", encoding="utf-8", errors="replace") as fh:
+        for cmd in build_commands(src, os.cpu_count() or 2, ref):
+            print("  " + " ".join(cmd), flush=True)
+            fh.write("$ " + " ".join(cmd) + "\n")
+            fh.flush()
+            if run(cmd, stdout=fh, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL).returncode:
+                break
+    built = rewrite.built_binary("llama-completion")
+    if not built:
+        with open(log, encoding="utf-8", errors="replace") as fh:
+            tail = "".join(fh.readlines()[-15:])
+        print(f"ERROR: the build did not make llama-completion. The end of {log}:\n{tail}")
+        return None
+    print(f"Built: {built}")
+    return built
+
+
 def smoke_test():
     """One short rewrite with the real model: 0 if llama.cpp runs it, 1 with its error."""
     sentence = "The small town hosts a market every Saturday morning in the main square."
@@ -261,7 +403,15 @@ def smoke_test():
 def main():
     ap = argparse.ArgumentParser(description="Downloads and checks the local model.")
     ap.add_argument("--no-test", action="store_true", help="skip the test rewrite at the end")
+    ap.add_argument("--build-llama", action="store_true",
+                    help="no brew or winget? build llama.cpp from source into the model folder "
+                         "(git, cmake, a C++ compiler; about 5 minutes on 4 cores)")
+    ap.add_argument("--llama-ref", metavar="TAG",
+                    help="with --build-llama: the llama.cpp tag or branch to build (default: "
+                         "its latest commit). Delete the folder it built to build another")
     args = ap.parse_args()
+    if args.build_llama and not build_llama(args.llama_ref):
+        return 1
     if not rewrite.llama_binary():
         print("ERROR: llama.cpp is missing. " + rewrite.HOW_TO_INSTALL_LLAMA)
         return 1

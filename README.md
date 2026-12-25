@@ -205,6 +205,28 @@ You need Python 3.9+ (no extra packages) and [llama.cpp](https://github.com/ggml
 
 The installer checks every file against its sha256 and resumes if the download is cut.
 
+**No brew or winget?** On a Linux server, in a container or in a cloud session (Claude Code
+on the web, Codex cloud…), let the installer build llama.cpp from source into the model
+folder, where the scripts find it. It needs git, cmake and a C++ compiler (`sudo apt install
+git cmake build-essential` on Ubuntu) and takes about 5 minutes on 4 cores (measured: 4.5
+minutes and 385 MB, clone included):
+
+```bash
+python3 scripts/install_model.py --build-llama            # --llama-ref v1.2.0 pins a version
+```
+
+It builds `llama-completion` and `llama-server` for the CPU; the log goes next to it
+(`~/.cache/humanizar-es/hip/llama.cpp-build.log`). For a GPU, run its two cmake lines by
+hand with the flag from «Have a GPU?» below.
+
+**Behind a firewall or in a sandbox.** The installer reaches `huggingface.co` and the
+download host it sends the model from (under `hf.co`, such as `us.aws.cdn.hf.co`) for the
+model, `github.com` and `release-assets.githubusercontent.com` for the adapter, and
+`github.com` for `--build-llama`. If the network refuses one, it stops at once (retrying
+will not help) and names the host, so you can allow it in the network's or cloud
+environment's settings; or set `HF_ENDPOINT` to a Hugging Face mirror, or copy the files in
+from another computer (each is checked by its sha256).
+
 **Already have Qwen3-4B-Base?** Point the skill at it and only the 280 MB adapter is
 downloaded. Any `.gguf` of Qwen3-4B-Base works (Q8_0, Q4_K_M, F16…); the installer reads its
 header and refuses another model, and warns if it is Qwen3-4B, the chat model:
@@ -276,7 +298,10 @@ or stops, the tries run llama-completion as before.
 By hand, without an agent: on Windows, type `python` where it says `python3`.
 
 **1. List what must not be lost** in `concepts.txt`: full proper names, figures, terms.
-One per line, variants with `|`, `*` for prefixes.
+One per line, variants with `|`, `*` for prefixes. `python3 scripts/check.py my-text.txt
+--list` gives a start, and names words a PDF's line break split («non- emergency»). Leave
+out ordinary words («framework», «improve»): the model rightly puts synonyms for them, and
+each try that does is refused.
 
 ```text
 Aristotle
@@ -290,6 +315,10 @@ self-regulat*
 python3 scripts/rewrite.py my-text.txt -o rewritten.txt --concepts concepts.txt
 ```
 
+A paragraph left as the original because every try was refused has its tries in
+`rewritten.txt.refused.md`, each with the reason: a concept really lost, or an ordinary
+word the model put a synonym for, which belongs out of `concepts.txt`.
+
 **3. Check, and fix one to three words at most.** For anything bigger, regenerate that
 paragraph:
 
@@ -298,12 +327,17 @@ python3 scripts/check.py my-text.txt rewritten.txt --concepts concepts.txt
 python3 scripts/review.py my-text.txt rewritten.txt --concepts concepts.txt -o review.md
 python3 scripts/tells.py my-text.txt rewritten.txt       # stock AI phrases left, per paragraph
 python3 scripts/fix.py rewritten.txt 4 "the majority" "many"     # refuses more than 3 words
+python3 scripts/fix.py rewritten.txt --log                       # the fixes made, to hand over
 python3 scripts/rewrite.py my-text.txt -o rewritten.txt --concepts concepts.txt --only 6,11
 ```
 
 `review.py` puts each sentence of the original beside the rewrite's and flags where meaning
 most often changes: a figure, a negation, a claim made firmer, a comparison that may have
-flipped («outperform» -> «outperformed by»), a dropped or added sentence. Read every pair.
+flipped («outperform» -> «outperformed by»), a limit on a figure that is gone («less than
+0.5%» -> «0.5%»), a dropped or added sentence. Read every pair. The model drops currency
+signs as it drops `%`; `rewrite.py` puts both back («$150 billion»), and writes figures and
+spelling as the original does («18,4 %», not «18.4%»; «coste», not «costo»). `check.py`
+also names the Spanish words that lost their accent.
 
 A long paragraph that keeps losing terms (an abstract of 150+ words): add `--max-words 100`.
 It is rewritten in runs of whole sentences and stays **one** paragraph; never split it into
@@ -459,7 +493,7 @@ No. It changes who wrote the sentences and their rhythm, not the spelling.
 Three of four essays reached 0% in Grammarly, and the latest one passes Grammarly, GPTZero
 and ZeroGPT at once. The pieces that can be deterministic are (the joining is seeded;
 ZeroGPT gives the same score for the same text), output that copies the original is
-refused, and 175 tests run on every change on Ubuntu, macOS and Windows. Detectors drift
+refused, and 221 tests run on every change on Ubuntu, macOS and Windows. Detectors drift
 over time, which is why every session carries controls.
 
 **Does the selection step send my text anywhere?**
@@ -501,7 +535,7 @@ humanizar-es/
 ├── SKILL.md                 the skill for agents
 ├── install.py               installs the skill (install.sh: shortcut for macOS/Linux)
 ├── scripts/
-│   ├── install_model.py     downloads the model (once)
+│   ├── install_model.py     downloads the model (once); --build-llama builds llama.cpp
 │   ├── rewrite.py           stages 1, 2 and 4: rewrite, guard fidelity, candidates
 │   ├── check.py             stage 2: concepts and negations, original vs rewrite
 │   ├── review.py            stage 2: each sentence beside the rewrite's, flagged
@@ -515,7 +549,7 @@ humanizar-es/
 │   └── join.py              stage 3: rebuild the rhythm of each paragraph
 ├── examples/                worked examples in Spanish and English
 ├── references/              every measurement, and how to measure
-└── tests/                   175 tests on Ubuntu, macOS and Windows (no network, no model)
+└── tests/                   221 tests on Ubuntu, macOS and Windows (no network, no model)
 ```
 
 The old script names (`hip.py`, `unir.py`, `verificar_fidelidad.py`, `instalar_hip.py`)

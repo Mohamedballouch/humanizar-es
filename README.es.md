@@ -206,6 +206,28 @@ Necesitas Python 3.9+ (sin paquetes extra) y [llama.cpp](https://github.com/ggml
 
 El instalador verifica cada archivo con su sha256 y continúa si la descarga se corta.
 
+**¿Sin brew ni winget?** En un servidor Linux, en un contenedor o en una sesión en la nube
+(Claude Code en la web, Codex cloud…), deja que el instalador compile llama.cpp desde el
+código fuente en la carpeta del modelo, donde los scripts lo encuentran. Necesita git, cmake
+y un compilador de C++ (`sudo apt install git cmake build-essential` en Ubuntu) y tarda unos
+5 minutos con 4 núcleos (medido: 4,5 minutos y 385 MB, con la clonación):
+
+```bash
+python3 scripts/install_model.py --build-llama            # --llama-ref v1.2.0 fija una versión
+```
+
+Compila `llama-completion` y `llama-server` para la CPU; el registro queda a su lado
+(`~/.cache/humanizar-es/hip/llama.cpp-build.log`). Para una GPU, ejecuta sus dos líneas de
+cmake a mano con la opción de «¿Tienes GPU?» más abajo.
+
+**Detrás de un cortafuegos o en un entorno aislado.** El instalador se conecta a
+`huggingface.co` y al servidor de descarga al que este envía el modelo (bajo `hf.co`, como
+`us.aws.cdn.hf.co`), a `github.com` y `release-assets.githubusercontent.com` para el
+adaptador, y a `github.com` para `--build-llama`. Si la red rechaza alguno, se detiene en el
+acto (reintentar no sirve) y nombra el servidor, para que lo permitas en la configuración de
+la red o del entorno en la nube; o pon en `HF_ENDPOINT` un espejo de Hugging Face, o copia los
+archivos desde otro ordenador (cada uno se verifica con su sha256).
+
 **¿Ya tienes Qwen3-4B-Base?** Indícale dónde está y solo se descarga el adaptador de 280 MB.
 Sirve cualquier `.gguf` de Qwen3-4B-Base (Q8_0, Q4_K_M, F16…); el instalador lee su cabecera,
 rechaza otro modelo y avisa si es Qwen3-4B, el modelo de chat:
@@ -280,7 +302,11 @@ llama-completion como antes.
 A mano, sin agente: en Windows escribe `python` donde dice `python3`.
 
 **1. Anota lo que no se puede perder** en `concepts.txt`: nombres propios completos,
-cifras, términos. Uno por línea, variantes con `|`, `*` para prefijos.
+cifras, términos. Uno por línea, variantes con `|`, `*` para prefijos. `python3
+scripts/check.py mi-texto.txt --list` da un punto de partida y nombra las palabras que el
+salto de línea de un PDF partió («non- emergency»). Deja fuera las palabras corrientes
+(«marco», «mejorar»): el modelo pone sinónimos con razón, y cada intento que lo hace se
+rechaza.
 
 ```text
 Aristóteles
@@ -294,6 +320,10 @@ autorregula*
 python3 scripts/rewrite.py mi-texto.txt -o reescrito.txt --concepts concepts.txt
 ```
 
+Un párrafo que queda como el original porque se rechazaron todos sus intentos los tiene en
+`reescrito.txt.refused.md`, cada uno con el motivo: un concepto perdido de verdad, o una
+palabra corriente a la que el modelo puso un sinónimo, que sobra en `concepts.txt`.
+
 **3. Revisa y corrige de una a tres palabras como máximo.** Si hace falta más, regenera
 ese párrafo:
 
@@ -302,13 +332,17 @@ python3 scripts/check.py mi-texto.txt reescrito.txt --concepts concepts.txt
 python3 scripts/review.py mi-texto.txt reescrito.txt --concepts concepts.txt -o revision.md
 python3 scripts/tells.py mi-texto.txt reescrito.txt      # frases hechas de IA, por párrafo
 python3 scripts/fix.py reescrito.txt 4 "la mayoría" "muchos"     # rechaza más de 3 palabras
+python3 scripts/fix.py reescrito.txt --log                       # los arreglos hechos, para entregar
 python3 scripts/rewrite.py mi-texto.txt -o reescrito.txt --concepts concepts.txt --only 6,11
 ```
 
 `review.py` pone cada oración del original junto a la de la reescritura y marca dónde suele
 cambiar el sentido: una cifra, una negación, una afirmación más firme, una comparación que
-puede haberse invertido («outperform» -> «outperformed by»), una oración perdida o agregada.
-Lee cada par.
+puede haberse invertido («outperform» -> «outperformed by»), un límite de una cifra que
+desaparece («menos de 0,5 %» -> «0,5 %»), una oración perdida o agregada. Lee cada par. El
+modelo se come los signos de moneda igual que el `%`; `rewrite.py` devuelve ambos
+(«$150 billion») y escribe las cifras y la ortografía como el original («18,4 %», no
+«18.4%»; «coste», no «costo»). `check.py` también nombra las palabras que perdieron la tilde.
 
 Un párrafo largo que sigue perdiendo términos (un resumen de 150+ palabras): añade
 `--max-words 100`. Se reescribe en tramos de oraciones completas y sigue siendo **un**
@@ -459,7 +493,7 @@ No. Cambia quién escribió las oraciones y su ritmo, no la ortografía.
 Tres de los cuatro ensayos llegaron a 0% en Grammarly, y el más reciente pasa Grammarly,
 GPTZero y ZeroGPT a la vez. Lo que puede ser determinista lo es (la unión usa una semilla
 fija; ZeroGPT da el mismo número al mismo texto), la salida que copia el original se
-rechaza, y 175 pruebas corren en cada cambio en Ubuntu, macOS y Windows. Los detectores
+rechaza, y 221 pruebas corren en cada cambio en Ubuntu, macOS y Windows. Los detectores
 cambian con el tiempo; por eso cada sesión lleva controles.
 
 **¿La selección manda mi texto a algún lado?**
@@ -502,7 +536,7 @@ humanizar-es/
 ├── SKILL.md                 la skill para agentes
 ├── install.py               instala la skill (install.sh: atajo para macOS/Linux)
 ├── scripts/
-│   ├── install_model.py     baja el modelo (una vez)
+│   ├── install_model.py     baja el modelo (una vez); --build-llama compila llama.cpp
 │   ├── rewrite.py           etapas 1, 2 y 4: reescribe, cuida la fidelidad, candidatos
 │   ├── check.py             etapa 2: conceptos y negaciones, original contra reescritura
 │   ├── review.py            etapa 2: cada oración junto a la de la reescritura, con avisos
@@ -516,7 +550,7 @@ humanizar-es/
 │   └── join.py              etapa 3: reconstruye el ritmo de cada párrafo
 ├── examples/                ejemplos completos en español y en inglés
 ├── references/              todas las mediciones y cómo medir
-└── tests/                   175 pruebas en Ubuntu, macOS y Windows (sin red ni modelo)
+└── tests/                   221 pruebas en Ubuntu, macOS y Windows (sin red ni modelo)
 ```
 
 Los nombres viejos de los scripts (`hip.py`, `unir.py`, `verificar_fidelidad.py`,

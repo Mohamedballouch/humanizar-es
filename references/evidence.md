@@ -241,6 +241,95 @@ paragraph is one to regenerate. Reading found two more: «in manufacturing other
 lines"` put it back, its bold kept) and «as the reward» dropped after the formula, which no
 check sees.
 
+## 2h. A second journal abstract with the real model (December 24): concepts, refused tries, joins
+
+One English abstract, 169 words in one paragraph, no figures, 31 concepts at first.
+Qwen3-4B-Base Q8_0 + HIP through llama-server, on llama.cpp built from source with
+`install_model.py --build-llama`, 4 CPU cores. **No detector was run: these rows are about
+what the pipeline keeps, loses and reads like.**
+
+| Run | What happened |
+|---|---|
+| 1 (5.9.0, 31 concepts) | 0 of 2 whole tries, then 2 parts: part 1 kept as the original (every try lost «framework» or «improv*»), part 2 rewritten. 196 s, after 111 s of loading the model cold |
+| 2, part 1 again without «framework», «improv*» and «maintain*» (28 concepts) | passed at try 6: «framework» came back as «approach», «improving resilience» as «enhancing resilience» |
+| 3 (5.10.0, the 31 concepts, `--max-words 100`) | part 2 kept as the original, and the new `.refused.md` showed why: «is expected to reduce» -> «which will reduce» (a hedge lost), «if not improving» dropped, «effectiveness» -> «operational efficiency», «decision-making model» -> «decision model». 2 min 9 s |
+
+After run 2 every check passed. Reading found «popular» -> «importance», «still unexplored»
+-> «unexplored» and two dropped articles: four fixes of one word with `fix.py`. The review
+flagged one pair, wrongly: «maintaining, if not improving,» -> «maintain or improve» as a
+lost «not improving». `join.py --pauses 2` wrote «… of the power grid and while its
+application …» and «… is still unexplored and in this paper, a … approach is proposed», and
+«… formulated as a Markov Decision Process (MDP) model and a case study … is conducted»,
+which reads as if the case study were part of the model (one swap to «;»). Final, with
+5.10.0's joins: 3 sentences of 84, 60 and 44 words, 169 -> 187 words, every check passed.
+
+What it changed (5.10.0): the refused tries of a paragraph kept as the original are saved;
+«not only», «X, if not Y», «whether or not» and «no solo» are not negations; «expected to»
+is a hedge; a sentence that opens with a subordinate clause or an introductory phrase joins
+with «;»; and `check.py --list` keeps «Deep Q-Learning» whole (it gave «Double Deep», «Deep»
+and «Learning»), lists hyphenated terms and names «non- emergency», a word a PDF's line
+break split. Run 1 also showed that ordinary words in the concepts file cost a whole part:
+SKILL.md now says to leave them out.
+
+## 2i. A paper's introduction with the real model (December 25): what the checks did not see
+
+A Markdown introduction of 488 words: five prose paragraphs and a list of three contributions
+with IEEE and author-year citations, two inline formulas, 43 figures, a table and a
+references section. Qwen3-4B-Base Q8_0 + HIP through llama-server, 4 CPU cores, 26 concepts.
+**No detector was run.**
+
+| Step | What happened |
+|---|---|
+| Rewrite (5.10.0), 6 min 51 s | 4 of 5 paragraphs and the 3 list items rewritten. The first paragraph, with three citations, stayed as the original: 3 tries «citation or formula lost or repeated» (nothing shown), 1 for «electricity price*» («the price for industrial electricity usage»), 1 for «onsite microgrid*» (really dropped), 1 for the definition «battery energy storage systems (BESS)» (the model wrote «system») |
+| 12 logged tries of that paragraph | 2 broke a citation: one split a sentence and cited «[1]» after each half, one renumbered them «[1] [2] [3] [3]». **6 of 12 wrote «150 billion» for «$150 billion»** (a seventh wrote «150 billion USD»); every check passed those |
+| Checks on the result (5.10.0) | 11 pairs flagged, 5 of them NEGATION and none of those a change of meaning: «cannot react» -> «cannot respond», «without lowering» -> «without reducing», «not require» -> «not rely», «ignore» -> «do not consider». Not flagged: «throughput decreases by less than 0.5%» -> «with only a 0.5% reduction in throughput». Flagged and right: «may not scale» -> «does not scale» |
+| The same result through 5.11.0 | 10 pairs flagged, 2 of them NEGATION instead of 5, and the lost limit named (LIMIT); 4 flagged once the first paragraph was redone and a candidate adopted for the results paragraph |
+| Paragraph 1 again (5.11.0) | passed at try 2 (36 s), «150 billion US dollars» left as the model wrote it |
+| 4 candidates of the results paragraph | 119 to 133 words (the original has 125), all with «less than 0.5%»; one flagged for a dropped «may» |
+| Join (`--pauses 2`) | «… energy systems and zhang et al. (2021) schedule machines», «… as follows and section 2 describes», «… consumption and between 2019 and 2023, the electricity price…» |
+
+Reading found what no check sees: «grid outages cost U.S. manufacturers» -> «the cost of
+grid failures in the United States» (who bears the cost is gone; four words, so a paragraph
+to regenerate), «penalizes» -> «is proportional to» in one candidate, a sentence without a
+subject («… but may not be as high for plants with flat tariff rates»), and the acronym
+defined again in a list item («a joint Markov Decision Process (MDP) model»).
+
+What it changed (5.11.0): a currency sign the model drops is put back, and a lost one is a
+lost figure in `check.py` and `review.py`; a limit on a figure that is gone or new is
+flagged (LIMIT); a negation that stayed with another word after it is not a flag; «about»,
+«around», «nearly» before a figure, «estimated» and «imply» count as hedges, so «roughly
+37%» -> «about 37%» drops nothing; a definition in the plural is found in the singular; the
+refused sheet lists every concept a try lost, says when nothing else was wrong, and shows a
+try that broke a citation as the model wrote it; candidates say how long they came out;
+`join.py` keeps the capital of a cited author and of «Section 2», and joins «Between 2019
+and 2023, …» with «;»; `check.py --list` reads only the prose that is rewritten (61 entries
+-> 33 on this text: it had listed «Paris», «Total» and «Controller» from the references and
+the table); and `fix.py` writes every fix down (`--log`). Replayed through 5.11.0, the 12
+logged tries lose no currency sign: of the 6 that had none, the 4 with their citations in
+place get it back (the other 2 are refused anyway), and «150 billion USD» stays as written.
+
+## 2j. The same paper in Spanish and in LaTeX (December 25): figures, accents and names
+
+The introduction of 2i written in Spanish (545 words of Markdown, five prose paragraphs and a
+list of three items, 36 figures, author-year citations, «37 %» and «150 000 millones» as the
+RAE writes them) and in LaTeX. Same model and machine. **No detector was run.**
+
+| Spanish | What happened |
+|---|---|
+| Rewrite (5.11.0), 6 min 47 s | The first paragraph stayed as the original after 6 tries. Five had a figure «added» that was the original's in another form: «150.000», «150000», «150 mil», «37 por ciento»; three of those five had also lost a term. The results paragraph wrote «la producción es inferior en un 0.5 %» for «disminuye menos de un 0,5 %», with «1,2 MWh» two lines above; a list item came back with no accents («resolucion», «generacion», «energia electrica»), and «Martínez» as «Martinez» |
+| Its checks (5.11.0) | 2 LIMIT flags, one of them right. Nothing on the decimal points, the accents, the lost % or «costo» for «coste» |
+| The 6 refused tries through 5.12.0 (replayed) | None is refused for the form of a figure. 1 passes; 2 are retried for «el 95 % del año» where the original says «más del 95 %», which no check saw before; 1 copied 61%; 2 lost a term |
+| Three paragraphs again, during 5.12.0's changes | No try refused for the form of a figure; one for a figure it did invent («en los cuatro años»). The first paragraph still stayed as the original: 5 of 6 tries wrote «paneles solares» for «paneles fotovoltaicos», the only thing wrong in 2, a concept too strict; with «| paneles solares» added it passed at the first try (22 s). The results paragraph kept its limit, «menos del 0,5 %», and turned «se espera que disminuyan las emisiones» into «se observó una reducción en las emisiones», which the CLAIM flag names |
+
+| LaTeX | What happened |
+|---|---|
+| Rewrite, 5 min 12 s | 6 of 7 blocks rewritten; everything that is not prose byte for byte the same, the authors of «Zhang \emph{et al.}~\cite{…}» and «Hu and Chen~\cite{…}» kept, «less than 0.5\%» kept (4 tries). The first paragraph stayed as the original: 4 of 6 tries cited its first source twice, 3 of them inside one sentence («… 37 of the total … [1] and electricity prices … increased by 18.4 … [1]»). «500~kW» lost its tie, and «a joint MDP model» came back as «a joint Markov decision process (MDP) model», as in 2i |
+| The 4 tries through the repair (replayed) | The 3 with both citations in one sentence keep each one once; the one with two sentences is still refused |
+| The first paragraph again (5.12.0) | Passed at the first try (39 s), every figure, sign, hedge and citation in place; the log does not say whether the repair was needed |
+
+Reading found what no check sees: «Ruiz y Navarro (2022) estudia», «un modelo PDM conjunta»,
+«Los estudios en la literatura no estudian». Agreement slips more in Spanish than in English.
+
 ## 3. Why a base model
 
 Xu et al. (2026), *Base Models Look Human To AI Detectors*

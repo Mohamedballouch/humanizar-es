@@ -27,6 +27,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import blocks  # noqa: E402
 import check  # noqa: E402
+import fix  # noqa: E402
 import latex  # noqa: E402
 import word  # noqa: E402
 
@@ -94,6 +95,23 @@ ENUMERATORS = {"Primero,", "Segundo,", "Tercero,", "En primer lugar,", "En segun
                "Firstly,", "Secondly,", "Thirdly,", "Finally,", "Lastly,"}
 # Plain joins inside a block rotate among connectors that never change the meaning.
 NEUTRAL = {"es": (" y ", "; ", " y "), "en": (" and ", "; ", " and ")}
+# A sentence that opens with a subordinate clause or with an introductory phrase and its
+# comma joins with «;», never «and»: a real run wrote «… of the power grid and while its
+# application …» and «… is still unexplored and in this paper, a … approach is proposed».
+CLAUSE_FIRST = {
+    "en": re.compile(r"(?:While|Although|Though|Even though|Whereas|Because|Since|If|When|"
+                     r"Whenever|Unless|Once|As|After|Before|Until)\s"
+                     r"|(?:In|On|At|For|By|Through|With|Without|Under|Over|During|From|Within|"
+                     r"Across|Among|Despite|Beyond|Unlike|According to|Based on|To|Between|Given|"
+                     r"Using|Following|Upon|Throughout|Via|Against|Towards?|Regarding|Considering|"
+                     r"Compared (?:with|to)|Due to|Because of|Owing to|Thanks to|Prior to|"
+                     r"Instead of|Apart from|Along with|Depending on)\s[^,.;]{0,40},"),
+    "es": re.compile(r"(?:Aunque|Mientras|Si bien|Si|Cuando|Porque|Ya que|Puesto que|Dado que|"
+                     r"Pese a que|A pesar de que|Aun cuando)\s"
+                     r"|(?:En|Con|Para|Por|Sin|Tras|Durante|Desde|Según|Entre|Ante|Bajo|Mediante|"
+                     r"Como|A|Hasta|Hacia|Sobre|Debido a|Gracias a|Frente a|Respecto a|"
+                     r"A partir de|En lugar de|Además de)\s[^,.;]{0,40},"),
+}
 
 
 def opener(s, lang):
@@ -151,6 +169,16 @@ def keeps_capital(word, proper):
     sentence that opens with them is joined; «aI tools» would be a visible error."""
     word = core(word)
     return word in proper or any(c.isupper() for c in word[1:])
+
+
+# «Section 2 reviews…», «Fig. 3 shows…», «Table 1 lists…»: a numbered part of the paper
+# keeps its capital after a join; a real run wrote «… as follows and section 2 describes».
+REFERENCE = re.compile(r"(?:" + check.PART_LABELS + r")\s+\(?(?:\d|[IVXLC]+\b|[A-Z]\b)")
+
+
+def opens_with_name(s, word, proper):
+    """The sentence keeps its capital when it is joined to the one before."""
+    return keeps_capital(word, proper) or bool(REFERENCE.match(s))
 
 
 def lower_first(s):
@@ -212,6 +240,9 @@ def proper_nouns(text, concepts=(), lang="es"):
             for w in v.rstrip("*").split():
                 if w[:1].isupper() and w not in common:
                     mid |= {w, core(w)}
+    # the authors of a narrative citation: «Zhang et al. (2021) schedule…» opens a sentence
+    # in every paper, and a real run joined it as «… and zhang et al. (2021) schedule»
+    mid |= {name for _, name in check.cited_authors(text)}
     return mid
 
 
@@ -240,8 +271,8 @@ def join_paragraph(paragraph, proper, p=1.0, rnd=None, max_words=400, doubtful=N
         elif base.lower() == c["and"] and base[:1].isupper():
             out[-1] = body + f" {c['and']} " + s[len(w) + 1:]
         else:
-            nxt = s if keeps_capital(base, proper) else lower_first(s)
-            if doubtful is not None and not keeps_capital(base, proper):
+            nxt = s if opens_with_name(s, base, proper) else lower_first(s)
+            if doubtful is not None and not opens_with_name(s, base, proper):
                 doubtful.append(core(base))
             out[-1] = body + f" {c['and']} " + nxt
     return " ".join(out)
@@ -272,7 +303,9 @@ def join_with_pauses(paragraph, proper, pauses, rnd, doubtful=None, lang="es"):
                 glue = "; "
             else:
                 glue = NEUTRAL[lang][rnd.randrange(len(NEUTRAL[lang]))]
-            if keeps_capital(w, proper):
+                if CLAUSE_FIRST[lang].match(s):
+                    glue = "; "
+            if opens_with_name(s, w, proper):
                 nxt = s
             else:
                 nxt = lower_first(s)
@@ -395,6 +428,8 @@ def main():
                        lang=lang, pauses=args.pauses, no_dashes=args.no_dashes, fmt=fmt,
                        only=only, words_per_period=args.words_per_period)
     blocks.write(args.output, joined, args.input)
+    if os.path.abspath(args.output) != os.path.abspath(args.input):
+        fix.forget(args.output, only)  # written again from the input: its connector swaps are gone
     count = lambda t: len(re.findall(r"[.!?](?:\s|$)", blocks.plain(t, fmt)))  # noqa: E731
     print(f"Written: {args.output} ({count(text)} sentences -> {count(joined)}, language: {lang})")
     if doubtful:
