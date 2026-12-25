@@ -16,6 +16,7 @@ one split in two, one dropped, one added) and flags each pair:
   CLAIM      a hedge dropped («may», «suggests») or a booster added («significant»)
   COMPARISON an «outperform» turned passive («outperformed by»), «superior» into
              «inferior»: who beats whom may have flipped
+  LIMIT      a limit on a figure gone or new («less than 0.5%» -> «0.5%»)
   CONCEPT    a concept of concepts.txt missing from the rewritten paragraph
   DROPPED    an original sentence, or most of one, with no counterpart
   ADDED      a new sentence, or most of one, the original does not support
@@ -133,9 +134,11 @@ def flags_for(old, new, para):
     value = lambda x: check.WORD_VALUES.get(check.norm(x), check.figure_key(x))  # noqa: E731
     lost = [x for x in check.numbers_lost(a, b) if value(x) in {value(y) for y in para["lost"]}]
     added = [x for x in check.numbers_added(a, b) if value(x) in {value(y) for y in para["added"]}]
-    if lost or added:
-        out.append("FIGURES " + "; ".join(x for x in (lost and "lost " + ", ".join(lost),
-                                                      added and "added " + ", ".join(added)) if x))
+    signs = [x for x in check.currency_lost(a, b) if x in para["signs"]]
+    if lost or added or signs:
+        out.append("FIGURES " + "; ".join(x for x in (
+            lost and "lost " + ", ".join(lost), added and "added " + ", ".join(added),
+            signs and "lost the sign of " + ", ".join(signs)) if x))
     neg_add = [x for x in para["neg_added"] if x in check.norm(b)]
     neg_lost = [x for x in para["neg_lost"] if x in check.norm(a)]
     if neg_add or neg_lost:
@@ -150,6 +153,9 @@ def flags_for(old, new, para):
     flips = check.comparison_changes(a, b)
     if flips:
         out.append("COMPARISON " + "; ".join(flips))
+    limits = [x for x in check.bound_changes(a, b) if x in para["limits"]]
+    if limits:
+        out.append("LIMIT " + "; ".join(limits))
     missing = [c for c in para["concepts"]
                if any(check.pattern(v).search(check.norm(a)) for v in para["variants"][c])]
     if missing:
@@ -219,9 +225,10 @@ def main():
         ta, tb = readable(pa, fmt), readable(pb, fmt)
         if not ta:
             continue
+        neg_added, neg_lost = check.negation_changes(ta, tb)
         para = {"lost": check.numbers_lost(ta, tb), "added": check.numbers_added(ta, tb),
-                "neg_added": sorted(set(check.negations(tb) - check.negations(ta))),
-                "neg_lost": sorted(set(check.negations(ta) - check.negations(tb))),
+                "signs": check.currency_lost(ta, tb), "limits": check.bound_changes(ta, tb),
+                "neg_added": sorted(set(neg_added)), "neg_lost": sorted(set(neg_lost)),
                 "concepts": sorted(rewrite.concepts_in(ta, concepts) - rewrite.concepts_in(tb, concepts)),
                 "variants": variants}
         lines += [f"## Paragraph {i}", ""]

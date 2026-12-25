@@ -271,6 +271,43 @@ and «Learning»), lists hyphenated terms and names «non- emergency», a word a
 break split. Run 1 also showed that ordinary words in the concepts file cost a whole part:
 SKILL.md now says to leave them out.
 
+## 2i. A paper's introduction with the real model (December 25): what the checks did not see
+
+A Markdown introduction of 488 words: five prose paragraphs and a list of three contributions
+with IEEE and author-year citations, two inline formulas, 43 figures, a table and a
+references section. Qwen3-4B-Base Q8_0 + HIP through llama-server, 4 CPU cores, 26 concepts.
+**No detector was run.**
+
+| Step | What happened |
+|---|---|
+| Rewrite (5.10.0), 6 min 51 s | 4 of 5 paragraphs and the 3 list items rewritten. The first paragraph, with three citations, stayed as the original: 3 tries «citation or formula lost or repeated» (nothing shown), 1 for «electricity price*» («the price for industrial electricity usage»), 1 for «onsite microgrid*» (really dropped), 1 for the definition «battery energy storage systems (BESS)» (the model wrote «system») |
+| 12 logged tries of that paragraph | 2 broke a citation: one split a sentence and cited «[1]» after each half, one renumbered them «[1] [2] [3] [3]». **6 of 12 wrote «150 billion» for «$150 billion»** (a seventh wrote «150 billion USD»); every check passed those |
+| Checks on the result (5.10.0) | 11 pairs flagged, 5 of them NEGATION and none of those a change of meaning: «cannot react» -> «cannot respond», «without lowering» -> «without reducing», «not require» -> «not rely», «ignore» -> «do not consider». Not flagged: «throughput decreases by less than 0.5%» -> «with only a 0.5% reduction in throughput». Flagged and right: «may not scale» -> «does not scale» |
+| The same result through 5.11.0 | 10 pairs flagged, 2 of them NEGATION instead of 5, and the lost limit named (LIMIT); 4 flagged once the first paragraph was redone and a candidate adopted for the results paragraph |
+| Paragraph 1 again (5.11.0) | passed at try 2 (36 s), «150 billion US dollars» left as the model wrote it |
+| 4 candidates of the results paragraph | 119 to 133 words (the original has 125), all with «less than 0.5%»; one flagged for a dropped «may» |
+| Join (`--pauses 2`) | «… energy systems and zhang et al. (2021) schedule machines», «… as follows and section 2 describes», «… consumption and between 2019 and 2023, the electricity price…» |
+
+Reading found what no check sees: «grid outages cost U.S. manufacturers» -> «the cost of
+grid failures in the United States» (who bears the cost is gone; four words, so a paragraph
+to regenerate), «penalizes» -> «is proportional to» in one candidate, a sentence without a
+subject («… but may not be as high for plants with flat tariff rates»), and the acronym
+defined again in a list item («a joint Markov Decision Process (MDP) model»).
+
+What it changed (5.11.0): a currency sign the model drops is put back, and a lost one is a
+lost figure in `check.py` and `review.py`; a limit on a figure that is gone or new is
+flagged (LIMIT); a negation that stayed with another word after it is not a flag; «about»,
+«around», «nearly» before a figure, «estimated» and «imply» count as hedges, so «roughly
+37%» -> «about 37%» drops nothing; a definition in the plural is found in the singular; the
+refused sheet lists every concept a try lost, says when nothing else was wrong, and shows a
+try that broke a citation as the model wrote it; candidates say how long they came out;
+`join.py` keeps the capital of a cited author and of «Section 2», and joins «Between 2019
+and 2023, …» with «;»; `check.py --list` reads only the prose that is rewritten (61 entries
+-> 33 on this text: it had listed «Paris», «Total» and «Controller» from the references and
+the table); and `fix.py` writes every fix down (`--log`). Replayed through 5.11.0, the 12
+logged tries lose no currency sign: of the 6 that had none, the 4 with their citations in
+place get it back (the other 2 are refused anyway), and «150 billion USD» stays as written.
+
 ## 3. Why a base model
 
 Xu et al. (2026), *Base Models Look Human To AI Detectors*

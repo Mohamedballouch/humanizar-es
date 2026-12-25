@@ -2,7 +2,7 @@
 name: humanize-research
 description: Rewrites AI-generated text and research papers (English or Spanish) so AI detectors read it as human, saying exactly the same thing: every figure, citation and quotation kept. A local base model without chat training (Qwen3-4B-Base + HIP, llama.cpp) rewrites each paragraph; scripts guard fidelity (concepts, figures, quotes, references, links, LaTeX placeholders), rebuild the rhythm (join.py --pauses 2), flag AI tells (tells.py) and select candidates for what a detector still flags. Measured at 0% in Grammarly, 0% in ZeroGPT and 0% AI in GPTZero on a test essay. Takes text, Markdown, LaTeX papers, Word theses and reports (.docx) and PDF (convert.py). Use when asked to "humanize" text or a paper, "make it not detectable as AI", "pass Grammarly/GPTZero/Turnitin", "remove AI tells", or in Spanish "humaniza este texto", "que no lo detecte el detector de IA".
 metadata:
-  version: "5.10.0"
+  version: "5.11.0"
   languages: en, es
   evidence: references/evidence.md
 ---
@@ -101,7 +101,9 @@ commut*
 To start: `python3 <skill>/scripts/check.py 00-original.txt --list`. It lists names and
 terms of art whole («Deep Q-Learning», «COVID-19»), hyphenated terms («decision-making») and
 acronyms, and names the words split by a hyphen and a space («non- emergency», a PDF's line
-break): ask the user whether to join those in the original before going on.
+break): ask the user whether to join those in the original before going on. It reads only
+the prose that will be rewritten: a name that appears only in a heading, a table, a
+quotation or the references cannot be lost, and is not listed.
 
 **Leave out ordinary words** («framework», «improve», «maintain»): the model rightly puts
 synonyms for them, and a try that says «approach» for «framework» is refused, so a paragraph
@@ -228,10 +230,15 @@ python3 <skill>/scripts/rewrite.py 00-original.txt -o 01-rewritten.txt --concept
 
 At the end it reports which paragraphs it left as the original and the concept they kept
 losing (check its spelling in `concepts.txt`), and which ones copied long stretches of the
-original in every try. What each refused try wrote is saved in `01-rewritten.txt.refused.md`:
-read it to tell a concept really lost (a hedge dropped, «effectiveness» turned into
-«efficiency») from an ordinary word the model put a faithful synonym for, and change the
-concepts file, not the text; never paste a refused try in. Rerun only those paragraphs, with more `--tries`. A **long
+original in every try. What each refused try wrote is saved in `01-rewritten.txt.refused.md`,
+with **every** concept it lost (the report names only one per try) and whether anything else
+was wrong with it: read it to tell a concept really lost (a hedge dropped, «effectiveness»
+turned into «efficiency») from an ordinary word the model put a faithful synonym for, and
+change the concepts file, not the text; never paste a refused try in. The run names the
+concepts that were the only thing wrong in a try: those keep the original there. A try
+refused for a citation or a formula is shown with its `[n]` as the model wrote them (one
+repeated after each half of a split sentence, or renumbered): nothing to change in the
+concepts for those; more `--tries` gets past them. Rerun only those paragraphs, with more `--tries`. A **long
 paragraph** (over 150 words, like an abstract) that fails every try is redone on its own in
 runs of whole sentences, each guarded, and put back as **one** paragraph; for a shorter one
 that keeps losing terms, `--only 3 --max-words 100` does the same. A try that adds markup
@@ -239,7 +246,9 @@ the original lacks (a stray `$`, `*` or `\`) is used only when every try does, a
 names the symbols to delete. Never split it into paragraphs yourself: the
 rewrite keeps the original's paragraphs, and `check.py` fails when their number changes. A try that drops a
 figure (a year, an amount, a percentage) is retried; if every try does, the closest is kept
-and the report names the figure to put back: that is a one-word fix. A try that changes a
+and the report names the figure to put back: that is a one-word fix. A currency sign the
+model dropped («$150 billion» came back as «150 billion» in 6 of 12 logged tries) is put
+back, as the `%` is, unless the currency came back in words («150 billion dollars»). A try that changes a
 URL, a link or `inline code` is never used. List items are reported as `3.2` (paragraph 3,
 item 2); `--only` takes the paragraph number.
 
@@ -281,8 +290,11 @@ python3 <skill>/scripts/review.py 00-original.txt 01-rewritten.txt --concepts co
 
 It puts each sentence of the original beside what the rewrite made of it (merges, splits,
 drops and additions included) and flags the pairs where meaning most often changes: a
-figure lost or added, a negation added («made after» -> «generated without having seen»;
-phrases that negate nothing, «not only», «X, if not Y», «no solo», are not counted),
+figure lost or added (or its currency sign lost), a negation added («made after» ->
+«generated without having seen»; phrases that negate nothing, «not only», «X, if not Y»,
+«no solo», «sin embargo», are not counted, nor a negation that stayed with another word
+after it, «cannot react» -> «cannot respond»), a limit on a figure gone or new («decreases
+by less than 0.5%» -> «only a 0.5% reduction», in a real run),
 a claim made firmer (a hedge like «may» dropped, «significant» or «demonstrates» added), a
 concept or an acronym's definition missing, a sentence dropped or added, a pair with
 little in common, a pair copied word for word. On four real runs of a journal abstract it
@@ -297,13 +309,16 @@ that redoes it. Typical slips:
 - a lost `%` written in words ("sixty percent" → "60"), a typo or a dropped accent;
 - a sentence that doesn't make sense.
 
-Show the list to the user and fix **only the minimal culprit word or phrase**, with exact
-replacements in `01-rewritten.txt`. In a Word file make each fix with `fix.py` (it works on
-every format, and refuses a fix of more than three words or one that would move a
-placeholder); `--show` prints the paragraph as it sees it, with what each `[n]` stands for:
+Show the list to the user and fix **only the minimal culprit word or phrase**. Make each
+fix with `fix.py`, in every format: it refuses a fix of more than three words or one that
+would move a placeholder, keeps the parts record true, and writes the fix down, so the list
+of fixes you hand over in step 8 does not depend on your memory of a long run (`--log`
+prints it). In a Word file `--show` prints the paragraph as it sees it, with what each
+`[n]` stands for:
 
 ```bash
 python3 <skill>/scripts/fix.py 01-rewritten.docx 4 "the majority" "many"
+python3 <skill>/scripts/fix.py 01-rewritten.docx --log
 ```
  Don't rewrite whole sentences or polish style: every
 word you add raises the detector score (in testing, 16 fixes moved an essay from 8% to
@@ -338,7 +353,9 @@ python3 <skill>/scripts/join.py 01-rewritten.txt -o 02-final.txt --concepts conc
 ```
 
 It detects English or Spanish (force it with `--lang en|es`). If it warns about words it
-lowercased, check which are proper names; add them to `concepts.txt` and run it again.
+lowercased, check which are proper names; add them to `concepts.txt` and run it again. The
+authors of a narrative citation («Zhang et al. (2021) schedule…») and a numbered part of
+the paper («Section 2», «Fig. 3», «Tabla 1») keep their capital on their own.
 For an abstract or any paragraph over ~150 words, add `--words-per-period 55`: `--pauses 2`
 alone gave a 300-word abstract a 150-word sentence (not measured against detectors).
 `--pauses 2` leaves two or three periods per paragraph, in blocks of
@@ -378,7 +395,9 @@ version lost one or added one; the run is not done until it prints "FIGURES: all
 original are in every version, none added". Put a lost figure back by hand (a one-word
 fix); an added one is a detail the original never gave: remove it or regenerate.
 
-Deliver `02-final.txt`, the fidelity table and the list of fixes, **in the format the
+Deliver `02-final.txt`, the fidelity table and the list of fixes (`fix.py 01-rewritten.txt
+--log`, and the same on `02-final.txt` for the connector swaps: it prints the fixes still in
+the text and the words written by hand in all), **in the format the
 user will hand in** (headings, bibliography): the context changes ZeroGPT's score. For a
 paper, deliver `02-final.tex` and its PDF:
 
@@ -412,9 +431,11 @@ stock connector). A paragraph over 150 words (or `--max-words`) gets each
 candidate built part by part, still one paragraph. Candidates land in
 `01-rewritten.txt.candidates/`; tries that lose a
 concept, change a quote, invent a reference or copy the original are already discarded.
-Each candidate is printed with its tells score and the review sheet's flags (a negation
-added or lost, a claim made firmer, a comparison flipped), and the list ends fewest flags,
-then fewest tells, first: read the flagged ones with most care.
+Each candidate is printed with its tells score, its length («129 words (+4)»: the model
+tends to write longer, and an abstract has a word limit) and the review sheet's flags (a
+negation added or lost, a claim made firmer, a comparison flipped, a limit on a figure
+gone), and the list ends fewest flags, then fewest tells, then shortest, first: read the
+flagged ones with most care.
 `--max-tells 2` also discards tries above that score (it costs more tries).
 
 1. **Read each candidate against the original** and drop any that loses an idea, even if
@@ -483,8 +504,10 @@ risk before proceeding.
 - `scripts/join.py` — step 7: rebuild the rhythm of each paragraph (`--only`)
 - `scripts/clean.py` — step 4a: the cleanup work file out, and back in through the gate
 - `scripts/review.py` — step 6: each sentence of the original beside the rewrite's, flagged
-- `scripts/fix.py` — step 6: a fix of one to three words in one paragraph, in any format
-- `scripts/check.py` — concepts, negations and figures (counted), original against version
+- `scripts/fix.py` — step 6: a fix of one to three words in one paragraph, in any format;
+  `--log` lists the fixes made
+- `scripts/check.py` — concepts, negations, figures (counted), their limits and currency
+  signs, original against version
 - `scripts/latex.py` — LaTeX papers: what is prose, placeholders for math and commands
 - `scripts/word.py` — Word files: what is prose, placeholders for formatting and fields
 - `scripts/convert.py` — PDF to text, text to PDF, LaTeX to PDF, Word to PDF

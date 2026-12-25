@@ -1,5 +1,53 @@
 # Changelog
 
+## 5.11.0 — December 25, 2026
+
+**What a paper's introduction showed: a dropped «$», a limit turned into a value, negation
+flags that were synonyms, and a join that lowercased a cited author** (references/evidence.md
+§2i).
+
+- **A currency sign the model drops is put back**, as the `%` already was: «$150 billion»
+  came back as «150 billion» in 6 of 12 logged tries, and the figure was there, so every
+  check passed. `rewrite.py` gives the sign back unless the currency came back in words
+  («150 billion US dollars»), and a sign that is lost counts as a lost figure in `check.py`
+  (it fails) and `review.py` (FIGURES). Not in LaTeX, where the sign is `\$`.
+- **LIMIT: a limit on a figure that is gone or new.** «throughput decreases by less than
+  0.5%» came back as «with only a 0.5% reduction in throughput» and nothing flagged it.
+  `check.py`, `review.py` and the candidates' flags now name it; «less than», «at most»,
+  «up to», «no more than», «0.5% or less» are one limit and «more than», «at least»,
+  «beyond», «exceeds» the other, in English and Spanish. «over» and «under» count only
+  before a percentage or an amount («averaged over 10 runs» is not a limit).
+- **A negation that stayed with another word after it is not a flag**: «cannot react» ->
+  «cannot respond», «without lowering» -> «without reducing», «not require» -> «not rely»
+  were three of the five NEGATION flags of the run. The same negation word followed in its
+  sentence by a word both versions have is the same negation, unless the two next words
+  pull in opposite directions («not increase» -> «not decrease»). `check.py` now compares
+  negations paragraph by paragraph, and «sin embargo» and «no obstante» are connectors.
+- **Hedges**: the words for «approximately» before a figure («about», «around», «nearly»,
+  «some»…) count, and count as one, so «roughly 37%» -> «about 37%» drops nothing and
+  «roughly 37%» -> «37%» does; «estimated» and «imply» are hedges too.
+- **A definition in the plural is found in the singular**: a try was refused for «battery
+  energy storage system (BESS)» where the original had «systems».
+- **The refused sheet says more**: every concept a try lost (the report named only the
+  first in the alphabet), whether anything else was wrong with it, per concept in how many
+  tries it was the only thing wrong, and, for a try that broke a citation or a formula, what
+  the model wrote with its `[n]`. The run's warning names the concepts that alone kept the
+  original there.
+- **Candidates say how long they came out** («129 words (+4)») and rank by flags, tells,
+  then length: an abstract has a word limit, and the model tends to write longer.
+- **`join.py`** keeps the capital of the authors of a narrative citation («… and Zhang et
+  al. (2021) schedule») and of a numbered part of the paper («Section 2», «Fig. 3», «Tabla
+  1»), and joins with «;» before more introductory phrases («Between 2019 and 2023, …»,
+  «Compared with…», «Due to…»).
+- **`check.py --list` reads only the prose that is rewritten**: headings, tables,
+  quotations and the references are copied as they are, so their names cannot be lost (61
+  entries -> 33 on the paper). A paragraph's first word after a heading is no longer taken
+  for a name, and a formula in brackets is not a term.
+- **`fix.py` writes every fix down** next to the file, and `--log` prints those still in the
+  text with the words written by hand in all: the list of fixes of step 8, which through a
+  thesis nobody remembers. `rewrite.py --only`, `--take` and a new join drop the fixes of
+  what they write again.
+
 ## 5.10.0 — December 24, 2026
 
 **What a second journal abstract showed: concepts too strict, a negation that negated

@@ -2,6 +2,7 @@
 
     python3 -m unittest discover -s tests -v
 """
+import argparse
 import json
 import os
 import re
@@ -224,6 +225,26 @@ class Check(unittest.TestCase):
         self.assertEqual(found["Deep Q-Learning"], ["Deep Q-Learning"])
         self.assertEqual(found["Immanuel Kant"], ["Immanuel Kant", "Kant"])  # a name keeps it
 
+    def test_the_automatic_list_reads_only_the_prose_that_is_rewritten(self):
+        """A paper's list carried «Paris», «Total» and «Controller» from its bibliography and
+        a table, which are copied as they are, and «Manufacturing», a paragraph's first word
+        after a heading."""
+        text = ("# Joint Control of Plants\n\n## 1. Introduction\n\n"
+                "Manufacturing uses energy, and the Markov Decision Process (MDP) of Kant has a "
+                "reward $r = -(c_t^{e} + \\lambda c_t^{p})$ here.\n\n"
+                "- Plants in Ohio use a time-of-use tariff every single day of the year.\n\n"
+                "| Controller | Total cost |\n|---|---|\n| Rule-based | 4,812 |\n\n"
+                "## References\n\n[1] International Energy Agency, Outlook, Paris, 2023.\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            src = os.path.join(tmp, "a.md")
+            with open(src, "w", encoding="utf-8") as fh:
+                fh.write(text)
+            r = run(sys.executable, script("check.py"), src, "--list")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        listed = [ln[4:].split("   (or:")[0] for ln in r.stdout.splitlines() if ln.startswith("  - ")]
+        self.assertEqual(listed, ["Markov Decision Process", "MDP", "Kant", "Ohio", "time-of-use"])
+        self.assertIn("Only from the prose that is rewritten", r.stdout)
+
     def test_words_split_by_a_pdf_line_break_are_found(self):
         text = "It allows non- emergency processes and short- and long-term plans; pre- o postoperatorio."
         self.assertEqual(check.broken_hyphens(text), ["non- emergency"])
@@ -234,6 +255,101 @@ class Check(unittest.TestCase):
             r = run(sys.executable, script("check.py"), src, "--list")
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertIn("«non- emergency»", r.stdout)
+
+    def test_a_negation_with_another_word_after_it_is_the_same_negation(self):
+        """Three of the five negation flags of a real paper run: «cannot react» -> «cannot
+        respond», «without lowering» -> «without reducing», «not require» -> «not rely»."""
+        self.assertEqual(check.negation_changes(
+            "MILP cannot react to stochastic machine failures.",
+            "MILP cannot respond to the stochastic nature of machine failures."), ([], []))
+        self.assertEqual(check.negation_changes(
+            "It cuts energy cost without lowering throughput.",
+            "It cuts energy cost without reducing throughput."), ([], []))
+        self.assertEqual(check.negation_changes(
+            "A strategy that does not require forecasts of solar generation.",
+            "An approach which does not rely on forecasted solar generation."), ([], []))
+        # another negation word, or nothing in common after it, is still one to read
+        self.assertEqual(check.negation_changes(
+            "Hu dispatches a microgrid without modelling the production line.",
+            "Hu schedules a microgrid, but does not model the production line."),
+            (["not model"], ["without modelling"]))
+        self.assertEqual(check.negation_changes(
+            "The first does not address cost. The second scales well.",
+            "The first addresses cost. The second does not scale well."),
+            (["not scale"], ["not address"]))
+        # and so is the same negation before a word that pulls the other way
+        self.assertEqual(check.negation_changes(
+            "The tariff does not increase the energy cost of the plant.",
+            "The tariff does not decrease the energy cost of the plant."),
+            (["not decrease"], ["not increase"]))
+
+    def test_a_limit_on_a_figure_that_is_gone_or_new(self):
+        """A real try wrote «only a 0.5% reduction in throughput» for «throughput decreases by
+        less than 0.5%»: the figure was there, and every check passed."""
+        original = ("The controller reduces the total cost by 21.7%, while throughput decreases "
+                    "by less than 0.5%. Plants stay idle for more than 95% of the year.")
+        self.assertEqual(check.bound_changes(
+            original, "It gives a 21.7% reduction in total cost, with only a 0.5% reduction in "
+            "throughput. Plants stay idle for over 95% of the year."),
+            ["«less than 0.5%» lost its limit"])
+        for same in ("below 0.5%", "under 0.5%", "at most 0.5%", "no more than 0.5%", "0.5% or less",
+                     "a maximum of 0.5%"):
+            self.assertEqual(check.bound_changes(
+                original, f"Cost falls 21.7% and throughput by {same}; idle at least 95% of the year."),
+                [], same)
+        self.assertEqual(check.bound_changes("It handles 20 machines.", "It handles up to 20 machines."),
+                         ["«up to 20» is a limit the original did not set"])
+        self.assertEqual(check.bound_changes("It does not exceed 10 kW.", "It stays at 10 kW or less."), [])
+        # not limits: an average over runs, a figure that is gone (the figures check has it)
+        self.assertEqual(check.bound_changes("Averaged over 10 runs.", "Averaged across 10 runs."), [])
+        self.assertEqual(check.bound_changes("Less than 5% failed.", "Few failed."), [])
+        self.assertEqual(check.bound_changes("Menos de 5 % falló, y más de 20 casos.",
+                                             "Falló el 5 %, en al menos 20 casos."),
+                         ["«menos de 5 %» lost its limit"])
+
+    def test_a_currency_sign_that_is_gone(self):
+        self.assertEqual(check.currency_lost("Outages cost $150 billion and €1,200 a day.",
+                                             "Outages cost 150 billion and 1200 a day."),
+                         ["$150", "€1,200"])
+        self.assertEqual(check.currency_lost("Outages cost $150 billion and €1,200 a day.",
+                                             "Outages cost 150 billion USD and 1,200 euros a day."), [])
+        self.assertEqual(check.currency_lost("It costs $5.", "It is free."), [])  # the figure is gone
+        with tempfile.TemporaryDirectory() as tmp:
+            a, b = os.path.join(tmp, "a.txt"), os.path.join(tmp, "b.txt")
+            with open(a, "w", encoding="utf-8") as fh:
+                fh.write("Grid outages cost manufacturers an estimated $150 billion per year.\n")
+            with open(b, "w", encoding="utf-8") as fh:
+                fh.write("Grid outages cost manufacturers about 150 billion per year.\n")
+            r = run(sys.executable, script("check.py"), a, b)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("lost $150 (its sign)", r.stdout)
+
+    def test_the_words_for_approximately_are_one_hedge(self):
+        """«roughly 37%» came back as «nearly», «around» and «about 37%» in three real tries."""
+        for word_ in ("about", "around", "nearly", "approximately", "some"):
+            self.assertEqual(check.claim_changes("It uses roughly 37% of the energy.",
+                                                 f"It uses {word_} 37% of the energy."), ([], []), word_)
+        self.assertEqual(check.claim_changes("It costs an estimated $150 billion.",
+                                             "It costs $150 billion."), (["estimated"], []))
+        self.assertEqual(check.claim_changes(  # a real try: the hedge is still there
+            "Outages cost an estimated $150 billion per year.",
+            "The cost of outages is estimated at 150 billion US dollars per year."), ([], []))
+        self.assertEqual(check.claim_changes("These results suggest it can pay off.",
+                                             "Our results imply it can pay off."), ([], []))
+        self.assertEqual(check.claim_changes("It uses roughly 37% of the energy.",
+                                             "It uses 37% of the energy."), (["roughly"], []))
+        # «about» is a hedge before a figure only
+        self.assertEqual(check.claim_changes("It may fail.", "A paper about failures says it fails."),
+                         (["may"], []))
+
+    def test_a_definition_in_the_plural_is_found_in_the_singular(self):
+        """A real try was refused for «battery energy storage system (BESS)»."""
+        concepts = check.with_definitions([], "We use battery energy storage systems (BESS) here.")
+        self.assertEqual(concepts[0][0], "battery energy storage systems (BESS)")
+        for text in ("a battery energy storage system (BESS)", "battery energy storage systems (BESS)"):
+            self.assertTrue(any(check.pattern(v).search(check.norm(text)) for v in concepts[0][1]), text)
+        self.assertFalse(any(check.pattern(v).search(check.norm("a battery system (BESS)"))
+                             for v in concepts[0][1]))
 
     def test_dropping_expected_to_is_a_firmer_claim(self):
         """A real try turned «is expected to reduce production costs» into «will reduce»."""
@@ -253,6 +369,7 @@ class Check(unittest.TestCase):
         self.assertEqual(check.negations("It is not only cheap but also fast."), {})
         self.assertEqual(check.negations("Whether or not they agree, it holds."), {})
         self.assertEqual(check.negations("No sólo reduce costes, sino también tiempo."), {})
+        self.assertEqual(check.negations("Sin embargo, crece. No obstante, es caro."), {})
         # the real ones stay: a conditional «if not», a plain «not»
         self.assertEqual(check.negations("If not treated, it fails."), {"not treated": 1})
         self.assertEqual(check.negations("It is not improving."), {"not improving": 1})
@@ -370,6 +487,25 @@ class Check(unittest.TestCase):
 
 
 class Join(unittest.TestCase):
+    def test_cited_authors_and_numbered_references_keep_their_capital(self):
+        """A real paper run joined «… energy systems and zhang et al. (2021) schedule machines»
+        and «… as follows and section 2 describes the related work»."""
+        text = ("Existing studies do not address joint control. Zhang et al. (2021) schedule "
+                "machines under tariffs. Section 2 reviews the related work. Figures are omitted "
+                "here. Table 1 lists the costs.\n")
+        joined = join.join_text(text, lang="en")
+        self.assertIn("and Zhang et al. (2021) schedule", joined)
+        self.assertIn("Section 2 reviews", joined)
+        self.assertIn("Table 1 lists", joined)
+        self.assertIn("figures are omitted", joined)  # not a numbered reference
+        doubtful = []
+        join.join_text(text, lang="en", doubtful=doubtful, pauses=1)
+        self.assertNotIn("Zhang", doubtful)
+        self.assertNotIn("Section", doubtful)
+        es = join.join_text("El modelo falla. La Tabla 2 lo muestra. García y Pérez (2020) lo "
+                            "midieron antes.\n", lang="es")
+        self.assertIn("García y Pérez (2020)", es)
+
     def test_a_sentence_that_opens_with_a_clause_joins_with_a_semicolon(self):
         """A real run joined «… of the power grid and while its application …» and «… still
         unexplored and in this paper, a … approach is proposed»."""
@@ -386,6 +522,13 @@ class Join(unittest.TestCase):
             "En este trabajo, se propone un marco. Los costes bajaron.",
             set(), 0, random.Random(7), lang="es")
         self.assertIn("falló; aunque la planta", es)
+        more = join.join_with_pauses(
+            "Manufacturing uses 37 percent of the energy. Between 2019 and 2023, prices rose. "
+            "Compared with a baseline, costs fell. Due to this, plants invest.",
+            set(), 0, random.Random(7), lang="en")
+        self.assertIn("energy; between 2019 and 2023, prices", more)
+        self.assertIn("rose; compared with a baseline", more)
+        self.assertIn("fell; due to this", more)
         self.assertIn("siguió; en este trabajo, se propone", es)
 
     def test_joins_with_y_and_respects_names(self):
@@ -644,8 +787,11 @@ class Rewrite(unittest.TestCase):
             self.assertIn(out + ".refused.md", r.stdout)
             sheet = read(out + ".refused.md")
             self.assertIn("**original:** This study introduces a framework", sheet)
-            self.assertIn("**try 2, refused (lost `framework`):** This study proposes an approach",
-                          sheet)
+            self.assertIn("**try 2, refused (lost `framework`; nothing else wrong):** This study "
+                          "proposes an approach", sheet)
+            self.assertIn("Lost: `framework` in 2 of 2 tries (the only thing wrong in 2).", sheet)
+            self.assertIn("nothing wrong but one lost concept", r.stdout)
+            self.assertIn("1: framework (2 of 2 tries)", r.stdout)
             with open(concepts, "w", encoding="utf-8") as fh:
                 fh.write("framework | approach\n")
             r = run(sys.executable, script("rewrite.py"), src, "-o", out, "--tries", "2",
@@ -654,6 +800,84 @@ class Rewrite(unittest.TestCase):
             self.assertNotIn("refused.md", r.stdout)
             self.assertFalse(os.path.exists(out + ".refused.md"))
             self.assertIn("an approach", read(out))
+
+    def test_restores_the_currency_sign(self):
+        """«$150 billion» came back as «150 billion» in 6 of 12 logged tries."""
+        original = "Outages cost U.S. manufacturers an estimated $150 billion per year, or $2,000 a minute."
+        self.assertEqual(rewrite.restore_currency_signs(
+            original, "Each year outages cost U.S. firms about 150 billion, 2000 every minute."),
+            "Each year outages cost U.S. firms about $150 billion, $2000 every minute.")
+        for kept in ("They lose $150 billion and $2,000 a minute.",
+                     "They lose 150 billion USD and 2,000 dollars a minute.",
+                     "They lose 150 billion dollars and $ 2,000 a minute."):
+            self.assertEqual(rewrite.restore_currency_signs(original, kept), kept)
+        # the number the original also has without a sign is left alone
+        self.assertEqual(rewrite.restore_currency_signs(
+            "A $5 fee for 5 years.", "For 5 years the fee is 5."), "For 5 years the fee is $5.")
+        self.assertEqual(rewrite.restore_currency_signs("Hay 150 plantas.", "Son 150 plantas."),
+                         "Son 150 plantas.")
+
+    def test_a_try_that_breaks_a_citation_is_refused_with_what_it_wrote(self):
+        """Three of six tries of a real paragraph were «(citation or formula lost or
+        repeated)» with nothing to show: one had cited «[1]» after each half of a sentence."""
+        with tempfile.TemporaryDirectory() as tmp:
+            for f in (rewrite.BASE, rewrite.ADAPTER):
+                open(os.path.join(tmp, f), "w").close()
+            fake = os.path.join(tmp, "fake.py")
+            with open(fake, "w", encoding="utf-8") as fh:
+                fh.write("import sys\nsys.stdout.write(' a third of all energy [1]. Prices rose by "
+                         "18.4% in four years [1].\\n</target_text>')\n")
+            src, out = os.path.join(tmp, "in.txt"), os.path.join(tmp, "o.txt")
+            with open(src, "w", encoding="utf-8") as fh:
+                fh.write("Plants use a third of the energy, and prices rose by 18.4% in four "
+                         "years [1], [2].\n")
+            env = dict(os.environ, HUMANIZE_MODEL_DIR=tmp, HUMANIZE_LLAMA=fake)
+            env.pop("HUMANIZE_SERVER", None)
+            r = run(sys.executable, script("rewrite.py"), src, "-o", out, "--tries", "1", env=env)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            sheet = read(out + ".refused.md")
+            self.assertIn("try 1, refused (citation or formula lost or repeated):** Plants use a "
+                          "third of all energy [1]. Prices rose by 18.4% in four years [1].", sheet)
+            self.assertIn("[n] stands for a citation", sheet)
+            self.assertIn("**original:** Plants use a third of the energy, and prices rose by "
+                          "18.4% in four years [1], [2].", sheet)
+
+    def test_a_refused_try_names_every_concept_it_lost_and_what_else_was_wrong(self):
+        """The problem of a try names one lost concept, the first in the alphabet: a real try
+        reported as «decision-making» had also lost «effectiveness» and «expect*»."""
+        concepts = [(c, [c]) for c in ("decision-making", "effectiveness", "expect*", "grid")]
+        args = argparse.Namespace(max_copied=0.6, max_tells=None)
+        original = ("The decision-making model is expected to keep the effectiveness of the "
+                    "plant while the grid is down for hours.")
+        tries = [
+            rewrite.refusal("decision-making", (original, "The decision model should keep the "
+                            "efficiency of the plant while the grid is down for many hours."),
+                            concepts, args, "en"),
+            rewrite.refusal("expect*", (original, "The decision-making model will keep the "
+                            "effectiveness of the plant during the hours the grid is down."),
+                            concepts, args, "en"),
+            rewrite.refusal("grid", (original, original.replace("grid", "network")),
+                            concepts, args, "en"),
+            rewrite.refusal("(truncated or too long)", (original, "It works."), concepts, args, "en"),
+            rewrite.refusal("(LaTeX changed)", None, concepts, args, "en"),
+        ]
+        self.assertEqual(tries[0][2:], (["decision-making", "effectiveness", "expect*"], None))
+        self.assertEqual(tries[1][2:], (["expect*"], None))
+        self.assertEqual(tries[2][2:], (["grid"], "(copied)"))  # the rest of it is the original
+        self.assertEqual(tries[3][2:], ([], None))
+        self.assertEqual(tries[4], ("(LaTeX changed)", None, [], None))
+        self.assertEqual(rewrite.only_problem(tries), {"expect*": 1})
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "o.txt.refused.md")
+            rewrite.write_refused(path, "o.txt", [("3 (part 2)", original, tries)])
+            sheet = read(path)
+        self.assertIn("Lost: `expect*` in 2 of 5 tries (the only thing wrong in 1), "
+                      "`decision-making` in 1 of 5 tries", sheet)
+        self.assertIn("try 1, refused (lost `decision-making`, `effectiveness`, `expect*`; "
+                      "nothing else wrong):", sheet)
+        self.assertIn("try 3, refused (lost `grid`; also (copied)):", sheet)
+        self.assertIn("try 4, refused (truncated or too long):", sheet)
+        self.assertIn("try 5, refused (LaTeX changed):** (nothing to show)", sheet)
 
     def test_prompt_with_spanish_lead(self):
         prompt, lead = rewrite.build_prompt("El turismo en la sierra crece.")
@@ -1445,6 +1669,9 @@ class Rewrite(unittest.TestCase):
             self.assertEqual(read(out), "Primero, ya corregido.\n\nSegundo, ya corregido.\n")
             self.assertIn("tells 0", r.stdout)
             self.assertIn("fewest flags and tells first", r.stdout)
+            # a journal's abstract has a limit: each candidate says how long it came out
+            self.assertRegex(r.stdout, r"p01-1\.txt \(copied \d+%, \d+ words \([+-]\d+\), tells 0")
+            self.assertRegex(r.stdout, r"p01-\d\.txt \(0 flags, tells 0, \d+ words\)")
             r = run(sys.executable, script("rewrite.py"), src, "-o", out,
                     "--take", "1=" + os.path.join(folder, files[1]), env=env)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -1726,6 +1953,32 @@ class Review(unittest.TestCase):
             self.assertIn("hedge dropped «may»", sheet)
             self.assertIn("added «significant»", sheet)
             self.assertIn("3 pairs, 3 flagged", r.stdout)
+
+    def test_the_sheet_flags_a_lost_limit_and_a_lost_sign_and_not_a_synonym(self):
+        """From a real paper run: «less than 0.5%» -> «only a 0.5%» passed unflagged, «$150
+        billion» lost its sign, and «cannot react» -> «cannot respond» was a NEGATION flag."""
+        original = ("The controller reduces the total cost by 21.7%, while throughput decreases by "
+                    "less than 0.5%. Grid outages cost manufacturers an estimated $150 billion per "
+                    "year. MILP cannot react to stochastic machine failures.\n")
+        rewritten = ("The controller gives a 21.7% reduction in total cost, with only a 0.5% "
+                     "reduction in throughput. Grid outages cost manufacturers about 150 billion "
+                     "per year. MILP cannot respond to the stochastic nature of machine failures.\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            a, b, out = (os.path.join(tmp, n) for n in ("o.txt", "r.txt", "rev.md"))
+            for path, body in ((a, original), (b, rewritten)):
+                with open(path, "w", encoding="utf-8") as fh:
+                    fh.write(body)
+            r = run(sys.executable, script("review.py"), a, b, "-o", out)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            sheet = read(out)
+            self.assertIn("### 1.1 FLAG: LIMIT «less than 0.5%» lost its limit", sheet)
+            self.assertIn("### 1.2 FLAG: FIGURES lost the sign of $150", sheet)
+            self.assertNotIn("NEGATION", sheet)
+            self.assertIn("3 pairs, 2 flagged: 1 LIMIT, 1 FIGURES", r.stdout)
+            r = run(sys.executable, script("check.py"), a, b)
+            self.assertIn("LIMITS on figures that changed", r.stdout)
+            self.assertIn("«less than 0.5%» lost its limit", r.stdout)
+            self.assertNotIn("NEGATIONS", r.stdout)
 
     def test_a_flagged_pair_names_its_part(self):
         original = "The plant runs on a microgrid every hour of the day. Profit rose by 5.7% at B = 3.\n"
@@ -2473,6 +2726,61 @@ class Fix(unittest.TestCase):
             self.assertEqual(r.returncode, 2)
         self.assertEqual(fix.changed_words("the majority", "many"), 2)
         self.assertEqual(fix.changed_words("of workers", "of the workers"), 1)
+
+    def test_fixes_are_written_down_and_the_log_shows_those_still_in_the_text(self):
+        """Step 8 hands over the list of fixes; through a thesis nobody remembers them."""
+        with tempfile.TemporaryDirectory() as tmp:
+            for f in (rewrite.BASE, rewrite.ADAPTER):
+                open(os.path.join(tmp, f), "w").close()
+            src = os.path.join(tmp, "00-original.txt")
+            path = os.path.join(tmp, "01-rewritten.txt")
+            final = os.path.join(tmp, "02-final.txt")
+            with open(src, "w", encoding="utf-8") as fh:
+                fh.write("Many workers stayed at home during the long winter.\n\n"
+                         "They split their time between the office and home.\n")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write("The majority of workers stayed home. It was winter.\n\n"
+                         "They divided their time, and most stayed. It was fine.\n")
+            r = run(sys.executable, script("fix.py"), path, "--log")
+            self.assertIn("No fixes in", r.stdout)
+            run(sys.executable, script("fix.py"), path, "1", "The majority of", "Many")
+            run(sys.executable, script("fix.py"), path, "2", "divided their", "split their")
+            r = run(sys.executable, script("fix.py"), path, "2", "x", "y")  # refused: not logged
+            self.assertEqual(r.returncode, 1)
+            r = run(sys.executable, script("fix.py"), path, "--log")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn("- paragraph 1: «The majority of» -> «Many»", r.stdout)
+            self.assertIn("- paragraph 2: «divided their» -> «split their»", r.stdout)
+            self.assertIn("2 fixes, 4 words by hand in a text of 17.", r.stdout)
+            # a connector swap in the joined file is its own list, gone when it is joined again
+            run(sys.executable, script("join.py"), path, "-o", final, "--lang", "en")
+            r = run(sys.executable, script("fix.py"), final, "1", "home and it", "home; it")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertTrue(os.path.exists(final + ".fixes.json"))
+            run(sys.executable, script("join.py"), path, "-o", final, "--lang", "en")
+            self.assertFalse(os.path.exists(final + ".fixes.json"))
+            # paragraph 2 written again by the model: its fix is gone, paragraph 1's stays
+            fake = os.path.join(tmp, "fake.py")
+            with open(fake, "w", encoding="utf-8") as fh:
+                fh.write("import sys\nsys.stdout.write(' shared their hours between the office "
+                         "and the house.\\n</target_text>')\n")
+            env = dict(os.environ, HUMANIZE_MODEL_DIR=tmp, HUMANIZE_LLAMA=fake)
+            env.pop("HUMANIZE_SERVER", None)
+            r = run(sys.executable, script("rewrite.py"), src, "-o", path, "--only", "2",
+                    "--tries", "1", env=env)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            r = run(sys.executable, script("fix.py"), path, "--log")
+            self.assertIn("- paragraph 1: «The majority of» -> «Many»", r.stdout)
+            self.assertNotIn("paragraph 2", r.stdout)
+            self.assertIn("1 fix, 3 words by hand", r.stdout)
+            # a fix whose words were edited away by hand is counted apart
+            with open(path, encoding="utf-8") as fh:
+                text = fh.read()
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(text.replace("Many workers", "Most workers"))
+            r = run(sys.executable, script("fix.py"), path, "--log")
+            self.assertIn("No fixes in", r.stdout)
+            self.assertIn("1 made before are no longer in the text", r.stdout)
 
     def test_a_word_fix_changes_words_not_formatting(self):
         with tempfile.TemporaryDirectory() as tmp:

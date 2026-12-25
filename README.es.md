@@ -332,13 +332,16 @@ python3 scripts/check.py mi-texto.txt reescrito.txt --concepts concepts.txt
 python3 scripts/review.py mi-texto.txt reescrito.txt --concepts concepts.txt -o revision.md
 python3 scripts/tells.py mi-texto.txt reescrito.txt      # frases hechas de IA, por párrafo
 python3 scripts/fix.py reescrito.txt 4 "la mayoría" "muchos"     # rechaza más de 3 palabras
+python3 scripts/fix.py reescrito.txt --log                       # los arreglos hechos, para entregar
 python3 scripts/rewrite.py mi-texto.txt -o reescrito.txt --concepts concepts.txt --only 6,11
 ```
 
 `review.py` pone cada oración del original junto a la de la reescritura y marca dónde suele
 cambiar el sentido: una cifra, una negación, una afirmación más firme, una comparación que
-puede haberse invertido («outperform» -> «outperformed by»), una oración perdida o agregada.
-Lee cada par.
+puede haberse invertido («outperform» -> «outperformed by»), un límite de una cifra que
+desaparece («menos de 0,5 %» -> «0,5 %»), una oración perdida o agregada. Lee cada par. El
+modelo se come los signos de moneda igual que el `%`; `rewrite.py` devuelve ambos
+(«$150 billion»).
 
 Un párrafo largo que sigue perdiendo términos (un resumen de 150+ palabras): añade
 `--max-words 100`. Se reescribe en tramos de oraciones completas y sigue siendo **un**
@@ -489,7 +492,7 @@ No. Cambia quién escribió las oraciones y su ritmo, no la ortografía.
 Tres de los cuatro ensayos llegaron a 0% en Grammarly, y el más reciente pasa Grammarly,
 GPTZero y ZeroGPT a la vez. Lo que puede ser determinista lo es (la unión usa una semilla
 fija; ZeroGPT da el mismo número al mismo texto), la salida que copia el original se
-rechaza, y 190 pruebas corren en cada cambio en Ubuntu, macOS y Windows. Los detectores
+rechaza, y 202 pruebas corren en cada cambio en Ubuntu, macOS y Windows. Los detectores
 cambian con el tiempo; por eso cada sesión lleva controles.
 
 **¿La selección manda mi texto a algún lado?**
@@ -546,7 +549,7 @@ humanizar-es/
 │   └── join.py              etapa 3: reconstruye el ritmo de cada párrafo
 ├── examples/                ejemplos completos en español y en inglés
 ├── references/              todas las mediciones y cómo medir
-└── tests/                   190 pruebas en Ubuntu, macOS y Windows (sin red ni modelo)
+└── tests/                   202 pruebas en Ubuntu, macOS y Windows (sin red ni modelo)
 ```
 
 Los nombres viejos de los scripts (`hip.py`, `unir.py`, `verificar_fidelidad.py`,

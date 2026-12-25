@@ -241,13 +241,24 @@ def rebuild(pairs, fmt="text"):
     return "\n".join(marker + text for marker, text in pairs)
 
 
-def prose_of(block, fmt="text"):
-    """The text a reader reads in a prose or list block, without the list markers (and,
-    in LaTeX, without commands and math); "" for blocks that are not prose."""
+def units(block, fmt="text"):
+    """What a reader reads in a prose or list block, one text per paragraph or list item,
+    without the list markers (and, in LaTeX, without commands and math); [] for blocks
+    that are not prose."""
     if fmt == "docx":
-        return word.prose_of(block)
+        return [t for t in [word.prose_of(block)] if t]
     k = kind(block, fmt)
     texts = [t for _, t in items(block, fmt)] if k == "list" else [block] if k == "prose" else []
     if fmt == "latex":
         texts = [latex.strip_placeholders(latex.protect(t)[0]) for t in texts]
-    return "\n".join(t for t in texts if t)
+    return [t for t in texts if t]
+
+
+def prose_of(block, fmt="text"):
+    """The units of a block, one per line; "" for blocks that are not prose."""
+    return "\n".join(units(block, fmt))
+
+
+def is_title(p):
+    """A heading-like line («Fast setup»): a few words with no final stop. Kept as it is."""
+    return len(p.split()) <= 12 and not p.rstrip().endswith((".", "!", "?", "…", ":"))

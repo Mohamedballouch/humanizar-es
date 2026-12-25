@@ -267,8 +267,7 @@ def paragraphs_of(text, fmt="text"):
     return blocks.parse(text, fmt)[1]
 
 
-def is_title(p):
-    return len(p.split()) <= 12 and not p.rstrip().endswith((".", "!", "?", "…", ":"))
+is_title = blocks.is_title
 
 
 def report(paragraphs, lang, fmt="text"):

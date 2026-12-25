@@ -327,12 +327,15 @@ python3 scripts/check.py my-text.txt rewritten.txt --concepts concepts.txt
 python3 scripts/review.py my-text.txt rewritten.txt --concepts concepts.txt -o review.md
 python3 scripts/tells.py my-text.txt rewritten.txt       # stock AI phrases left, per paragraph
 python3 scripts/fix.py rewritten.txt 4 "the majority" "many"     # refuses more than 3 words
+python3 scripts/fix.py rewritten.txt --log                       # the fixes made, to hand over
 python3 scripts/rewrite.py my-text.txt -o rewritten.txt --concepts concepts.txt --only 6,11
 ```
 
 `review.py` puts each sentence of the original beside the rewrite's and flags where meaning
 most often changes: a figure, a negation, a claim made firmer, a comparison that may have
-flipped («outperform» -> «outperformed by»), a dropped or added sentence. Read every pair.
+flipped («outperform» -> «outperformed by»), a limit on a figure that is gone («less than
+0.5%» -> «0.5%»), a dropped or added sentence. Read every pair. The model drops currency
+signs as it drops `%`; `rewrite.py` puts both back («$150 billion»).
 
 A long paragraph that keeps losing terms (an abstract of 150+ words): add `--max-words 100`.
 It is rewritten in runs of whole sentences and stays **one** paragraph; never split it into
@@ -488,7 +491,7 @@ No. It changes who wrote the sentences and their rhythm, not the spelling.
 Three of four essays reached 0% in Grammarly, and the latest one passes Grammarly, GPTZero
 and ZeroGPT at once. The pieces that can be deterministic are (the joining is seeded;
 ZeroGPT gives the same score for the same text), output that copies the original is
-refused, and 190 tests run on every change on Ubuntu, macOS and Windows. Detectors drift
+refused, and 202 tests run on every change on Ubuntu, macOS and Windows. Detectors drift
 over time, which is why every session carries controls.
 
 **Does the selection step send my text anywhere?**
@@ -544,7 +547,7 @@ humanizar-es/
 │   └── join.py              stage 3: rebuild the rhythm of each paragraph
 ├── examples/                worked examples in Spanish and English
 ├── references/              every measurement, and how to measure
-└── tests/                   190 tests on Ubuntu, macOS and Windows (no network, no model)
+└── tests/                   202 tests on Ubuntu, macOS and Windows (no network, no model)
 ```
 
 The old script names (`hip.py`, `unir.py`, `verificar_fidelidad.py`, `instalar_hip.py`)

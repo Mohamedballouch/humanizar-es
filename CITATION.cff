@@ -12,8 +12,8 @@ authors:
   - alias: ervin-mo
 repository-code: "https://github.com/ervin-mo/humanizar-es"
 license: MIT
-version: 5.10.0
-date-released: 2026-12-24
+version: 5.11.0
+date-released: 2026-12-25
 keywords:
   - AI humanizer
   - research papers
