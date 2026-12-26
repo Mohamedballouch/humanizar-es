@@ -569,6 +569,7 @@ _UPPER = (r"no\s+(?:more|greater|higher|larger)\s+than|not\s+(?:more|greater|hig
           r"(?:do|does|did|will|would|can|could|should|must)\s+not\s+exceed|not\s+exceed(?:ing)?|"
           r"less\s+than|fewer\s+than|as\s+(?:many|much)\s+as|lower\s+than|smaller\s+than|below|at\s+most|up\s+to|within|"
           r"(?:(?:below|under|within)\s+)?(?:an?\s+|the\s+|its\s+)?(?:[a-z-]+\s+)?(?:maximum|limit|cap|ceiling)\s+of|"
+          r"(?:maximum|limit|maximo|limite)(?:\s+[\w'’-]+){0,7}?\s+(?:is|was|es|era|fue)|"
           r"(?:por\s+debajo\s+del\s+)?(?:limite|tope)\s+de|(?<!al\s)menos\s+del?|menor\s+(?:que|al?)|inferior\s+al?|como\s+maximo|"
           r"no\s+mas\s+del?|por\s+debajo\s+del?|un\s+maximo\s+del?|(?<!\d\s)hasta")
 _LOWER = (r"no\s+(?:less|fewer|lower|smaller)\s+than|not\s+(?:less|fewer|lower|smaller)\s+than|"

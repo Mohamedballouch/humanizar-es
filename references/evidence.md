@@ -346,8 +346,10 @@ interval, percentages, units, two controllers compared. Same model and machine, 
 Eight logged tries of paragraph 2, to see what the checks refuse: 2 used; 2 refused rightly
 («9 to 24 cents» for «$0.09 to $0.24», with other figures); 1 for its citation, dropped; 1 for
 writing «$\$0.09$»; and **2 wrongly**, for «maximum of 1.5 cycles» where the original says
-«below the limit of 1.5 cycles», a check of 5.12.0. The last three pass now. The result checks
-refused none.
+«below the limit of 1.5 cycles», a check of 5.12.0. Those three pass now («the maximum
+allowed according to the manufacturer is 1.5», in the one with «$\$0.09$», is read as the limit
+too). The result checks refused none, and paragraph 3's refusals were right: one had invented
+«DDQN was more expensive than MILP with forecast errors between 20% and 25 percent».
 
 Four tries at once (`HUMANIZE_SERVER=4`), 4 CPU cores, 384 tokens of one paragraph on an idle
 machine: 18.2 tokens a second against 9.0 one by one. (A first measurement gave 7.0 one by one

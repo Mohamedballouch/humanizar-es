@@ -398,7 +398,8 @@ class Check(unittest.TestCase):
         self.assertEqual(check.bound_changes("It does not exceed 10 kW.", "It stays at 10 kW or less."), [])
         # «limit of», «maximum of»: a real paragraph lost 2 of 8 good tries to «maximum of 1.5»
         for same in ("less than the recommended maximum of 1.5 cycles", "below the 1.5 recommended",
-                     "under the manufacturer's limit of 1.5 cycles"):
+                     "under the manufacturer's limit of 1.5 cycles",
+                     "fine: the maximum allowed according to the manufacturer is 1.5 cycles"):
             self.assertEqual(check.bound_changes("Use is below the limit of 1.5 cycles per day.",
                                                  f"Use is {same}."), [], same)
         self.assertEqual(check.bound_changes("Por debajo del límite de 1,5 ciclos.", "Menos de 1,5 ciclos."), [])
