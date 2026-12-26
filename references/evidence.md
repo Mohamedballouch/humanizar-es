@@ -330,6 +330,35 @@ RAE writes them) and in LaTeX. Same model and machine. **No detector was run.**
 Reading found what no check sees: «Ruiz y Navarro (2022) estudia», «un modelo PDM conjunta»,
 «Los estudios en la literatura no estudian». Agreement slips more in Spanish than in English.
 
+## 2k. A results section in Word (December 26): the same figures and another result
+
+Five paragraphs, 374 words, 57 figures: means with their ±, a t test, p-values, a confidence
+interval, percentages, units, two controllers compared. Same model and machine, 11 concepts.
+**No detector was run.**
+
+| Step | What happened |
+|---|---|
+| Rewrite (5.12.0, one try at a time) | 5 of 5 rewritten in 273 s, 160 s of them on the 6 tries of paragraph 1. **Paragraph 1 was accepted with a finding turned round**: «smaller but still significant (p = 0.012)» came back as «not significant but still smaller (p = 0.012)»; and «(t(29) = 14.6» as «(t = (29) = 14.6», «±» as «+/-». The other four were right when read |
+| Nine errors made by hand (values swapped, «from» and «to» reversed, a rise for a fall, «more» for «less», another unit, «p =» for «p <», a lost «±», «higher than» for «lower than», a dropped «not») | 5.12.0's checks saw one, the dropped «not»; 5.13.0's see all nine |
+| 5.13.0's result checks on 49 paragraphs the model had rewritten (2h to 2k, `examples/`) | 1 flagged: the one above. With no false alarm among the other 48, a try they flag is refused, not only reported. Rewrites made by hand to fool them (a sentence turned round whole, «to 11.8% from 6.3%», «5% more efficient») found six false alarms first, now fixed and kept as tests |
+| Paragraph 1 again (5.13.0) | Passed at try 2 (34 s), its three statistics as they were; «smaller» came back as «marginally significant», which the CLAIM flag names |
+
+Eight logged tries of paragraph 2, to see what the checks refuse: 2 used; 2 refused rightly
+(«9 to 24 cents» for «$0.09 to $0.24», with other figures); 1 for its citation, dropped; 1 for
+writing «$\$0.09$»; and **2 wrongly**, for «maximum of 1.5 cycles» where the original says
+«below the limit of 1.5 cycles», a check of 5.12.0. Those three pass now («the maximum
+allowed according to the manufacturer is 1.5», in the one with «$\$0.09$», is read as the limit
+too). The result checks refused none, and paragraph 3's refusals were right: one had invented
+«DDQN was more expensive than MILP with forecast errors between 20% and 25 percent».
+
+Four tries at once (`HUMANIZE_SERVER=4`), 4 CPU cores, 384 tokens of one paragraph on an idle
+machine: 18.2 tokens a second against 9.0 one by one. (A first measurement gave 7.0 one by one
+with the tests running beside it, and is not used.) The whole section with four at once: 225 s
+and 26 tries, against 273 s and 13 tries one at a time, both with other work on the machine; its
+6 tries of paragraph 1 took 61 s instead of 160. No paragraph carried a flag, and all five read
+right but for two softenings no check sees: «when the tariff rises from $0.09 to $0.24» -> «is
+between», and battery «cycles» -> «times the battery was charged or discharged».
+
 ## 3. Why a base model
 
 Xu et al. (2026), *Base Models Look Human To AI Detectors*

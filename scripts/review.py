@@ -17,6 +17,8 @@ one split in two, one dropped, one added) and flags each pair:
   COMPARISON an «outperform» turned passive («outperformed by»), «superior» into
              «inferior»: who beats whom may have flipped
   LIMIT      a limit on a figure gone or new («less than 0.5%» -> «0.5%»)
+  RESULT     every figure there and another result: another unit («2 ms» -> «2 s»), a rise
+             for a fall, a finding significant or not, two values that changed places
   CONCEPT    a concept of concepts.txt missing from the rewritten paragraph
   DROPPED    an original sentence, or most of one, with no counterpart
   ADDED      a new sentence, or most of one, the original does not support
@@ -134,7 +136,8 @@ def flags_for(old, new, para):
     value = lambda x: check.WORD_VALUES.get(check.norm(x), check.figure_key(x))  # noqa: E731
     lost = [x for x in check.numbers_lost(a, b) if value(x) in {value(y) for y in para["lost"]}]
     added = [x for x in check.numbers_added(a, b) if value(x) in {value(y) for y in para["added"]}]
-    signs = [x for x in check.currency_lost(a, b) + check.percent_lost(a, b) if x in para["signs"]]
+    signs = [x for x in check.currency_lost(a, b) + check.percent_lost(a, b) + check.spread_lost(a, b)
+             if x in para["signs"]]
     if lost or added or signs:
         out.append("FIGURES " + "; ".join(x for x in (
             lost and "lost " + ", ".join(lost), added and "added " + ", ".join(added),
@@ -150,12 +153,16 @@ def flags_for(old, new, para):
         out.append("CLAIM " + "; ".join(x for x in (
             hedges and "hedge dropped " + ", ".join(f"«{x}»" for x in hedges),
             boosters and "added " + ", ".join(f"«{x}»" for x in boosters)) if x))
-    flips = check.comparison_changes(a, b)
+    flips = check.comparison_changes(a, b, para["names"])
     if flips:
         out.append("COMPARISON " + "; ".join(flips))
     limits = [x for x in check.bound_changes(a, b) if x in para["limits"]]
     if limits:
         out.append("LIMIT " + "; ".join(limits))
+    results = [x for x in check.unit_changes(a, b) + check.direction_changes(a, b)
+               + check.significance_changes(a, b) + check.order_changes(a, b, para["names"]) if x in para["results"]]
+    if results:
+        out.append("RESULT " + "; ".join(results))
     missing = [c for c in para["concepts"]
                if any(check.pattern(v).search(check.norm(a)) for v in para["variants"][c])]
     if missing:
@@ -219,6 +226,7 @@ def main():
 
     lines = [f"# Review: {os.path.basename(args.original)} -> {os.path.basename(args.rewritten)}", ""]
     total, flagged, counts = 0, 0, {}
+    names = [v for vs in variants.values() for v in vs]
     for i, (pa, pb) in enumerate(zip(paras_a, paras_b), 1):
         if blocks.kind(pa, fmt) not in blocks.PROSE or rewrite.is_title(readable(pa, fmt)):
             continue
@@ -227,10 +235,12 @@ def main():
             continue
         neg_added, neg_lost = check.negation_changes(ta, tb)
         para = {"lost": check.numbers_lost(ta, tb), "added": check.numbers_added(ta, tb),
-                "signs": check.currency_lost(ta, tb) + check.percent_lost(ta, tb), "limits": check.bound_changes(ta, tb),
+                "signs": check.currency_lost(ta, tb) + check.percent_lost(ta, tb)
+                + check.spread_lost(ta, tb), "limits": check.bound_changes(ta, tb),
                 "neg_added": sorted(set(neg_added)), "neg_lost": sorted(set(neg_lost)),
                 "concepts": sorted(rewrite.concepts_in(ta, concepts) - rewrite.concepts_in(tb, concepts)),
-                "variants": variants}
+                "names": names, "results": check.unit_changes(ta, tb) + check.direction_changes(ta, tb)
+                + check.significance_changes(ta, tb) + check.order_changes(ta, tb, names), "variants": variants}
         lines += [f"## Paragraph {i}", ""]
         if ta == tb:
             lines += ["Unchanged: the original as it was (rewrite it, or it reads as AI).", ""]

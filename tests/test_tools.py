@@ -396,6 +396,16 @@ class Check(unittest.TestCase):
                                              "Under 20 machines, over 5 lines."), [])
         self.assertEqual(check.bound_changes("Up to 20 machines.", "As many as 20 machines."), [])
         self.assertEqual(check.bound_changes("It does not exceed 10 kW.", "It stays at 10 kW or less."), [])
+        # «limit of», «maximum of»: a real paragraph lost 2 of 8 good tries to «maximum of 1.5»
+        for same in ("less than the recommended maximum of 1.5 cycles", "below the 1.5 recommended",
+                     "under the manufacturer's limit of 1.5 cycles",
+                     "fine: the maximum allowed according to the manufacturer is 1.5 cycles"):
+            self.assertEqual(check.bound_changes("Use is below the limit of 1.5 cycles per day.",
+                                                 f"Use is {same}."), [], same)
+        self.assertEqual(check.bound_changes("Por debajo del límite de 1,5 ciclos.", "Menos de 1,5 ciclos."), [])
+        # a new limit is a flag, not a reason to refuse a try
+        self.assertEqual(check.limits_lost("It handles 20 machines.", "It handles up to 20 machines."), [])
+        self.assertEqual(len(check.limits_lost("It handles up to 20 machines.", "It handles 20 machines.")), 1)
         # not limits: an average over runs, a figure that is gone (the figures check has it)
         self.assertEqual(check.bound_changes("Averaged over 10 runs.", "Averaged across 10 runs."), [])
         self.assertEqual(check.bound_changes("Less than 5% failed.", "Few failed."), [])
@@ -446,6 +456,116 @@ class Check(unittest.TestCase):
             self.assertTrue(any(check.pattern(v).search(check.norm(text)) for v in concepts[0][1]), text)
         self.assertFalse(any(check.pattern(v).search(check.norm("a battery system (BESS)"))
                              for v in concepts[0][1]))
+
+    def test_the_same_figures_and_another_result(self):
+        """Each of these kept every figure and passed every check before 5.13.0."""
+        names = ["DDQN", "MILP", "rule-based"]
+        cost = "The cost was $3,768 for DDQN and $4,021 for MILP."
+        self.assertEqual(check.result_changes(cost, "The cost was $4,021 for DDQN and $3,768 for MILP.", names),
+                         ["«3,768» and «4,021»: they changed places"])
+        self.assertEqual(check.order_changes(cost, "The cost was $3,768 for MILP and $4,021 for DDQN.", names),
+                         ["«3,768» and «4,021»: the names around them did"])
+        for a, b, what in (
+                ("Throughput fell from 1,150 to 1,145 parts.", "Throughput went from 1,145 to 1,150 parts.",
+                 "«1,150» and «1,145»: they changed places"),
+                ("Doubling the battery reduced the cost by 4.2%.", "Doubling the battery increased the cost by 4.2%.",
+                 "4.2: «reduced» became «increased»"),
+                ("It bought 63% less energy.", "It bought 63% more energy.", "63: «less» became «more»"),
+                ("El coste se redujo un 4,2 %.", "El coste aumentó un 4,2 %.", "4,2: «redujo» became «aumento»"),
+                ("Inference takes 2 ms.", "Inference takes 2 s.", "«2 ms» became «2 s»"),
+                ("It costs $150 billion.", "It costs $150 million.", "«150 billion» became «150 million»")):
+            self.assertEqual(check.result_changes(a, b, names), [what], a)
+        self.assertEqual(check.bound_changes("It held (p < 0.001).", "It held (p = 0.001)."),
+                         ["«< 0.001» lost its limit"])
+
+    def test_the_same_result_in_other_words(self):
+        names = ["DDQN", "MILP", "rule-based"]
+        for a, b in (
+                ("DDQN cost $3,768, against $4,021 for MILP and $4,812 for the rule-based one.",
+                 "Compared with MILP ($4,021) and the rule-based one ($4,812), DDQN cost $3,768."),
+                ("Between 17:00 and 21:00 it bought 63% less, and between 00:00 and 06:00 18% more.",
+                 "It bought 63% less between 17:00 and 21:00, and 18% more from 00:00 to 06:00."),
+                ("It reduced the cost by 4.2%.", "The cost fell by 4.2%."),
+                ("Throughput falls by less than 0.5%.", "Throughput is reduced by under 0.5%."),
+                ("It took 9.5 hours for 24-hour runs, 2 ms each.", "It took 9.5 h for 24 h runs, 2 milliseconds each."),
+                ("Bajará al menos un 12 %.", "Se espera una bajada de un 12 % o más."),
+                ("The cost did not increase by 5%.", "The cost was reduced, not raised, by 5%."),
+                ("It held (p < 0.001).", "It held (p below 0.001).")):
+            self.assertEqual(check.result_changes(a, b, names) + check.order_changes(a, b, names)
+                             + check.bound_changes(a, b), [], a)
+
+    def test_a_finding_that_changed_sides_on_significance(self):
+        """A real try, accepted by every check, wrote «not significant but still smaller (p =
+        0.012)» for «smaller but still significant (p = 0.012)»."""
+        original = ("The difference between DDQN and the baseline was significant (t(29) = 14.6, p < 0.001), "
+                    "whereas the difference between DDQN and MILP was smaller but still significant (p = 0.012). "
+                    "Throughput fell, a reduction that was not statistically significant (p = 0.31).")
+        self.assertEqual(check.result_changes(original, original.replace(
+            "smaller but still significant", "not significant but still smaller")),
+            ["p 0.012: «significant» became «not significant»"])
+        for a, b in (
+                ("It was significant (p = 0.012).", "A significant change was seen (p = .012)."),
+                ("It was not statistically significant (p = 0.31).", "It was statistically insignificant (p = 0.31)."),
+                ("A was significant (p = 0.01), whereas B was not significant (p = 0.4).",
+                 "B was not significant (p = 0.4), while A was a significant drop (p = 0.01)."),
+                ("No significant drop was seen.", "The drop was not significant.")):
+            self.assertEqual(check.significance_changes(a, b), [], a)
+        self.assertEqual(check.significance_changes("Fue significativa (p = 0,012).",
+                                                    "No fue estadísticamente significativa (p = 0,012)."),
+                         ["p 0.012: «significant» became «not significant»"])
+        self.assertEqual(check.significance_changes("The drop was not significant.", "The drop was significant."),
+                         ["«not significant» became «significant»"])
+
+    def test_values_that_changed_places_need_evidence(self):
+        """The order alone proves nothing: these are the same results."""
+        for a, b in (("The advantage grew from 6.3% to 11.8%.", "The advantage increased to 11.8% from 6.3%."),
+                     ("Throughput was 1,145 parts, compared with 1,150 before.",
+                      "Compared with 1,150 parts before, throughput was 1,145."),
+                     ("It used 2 cycles instead of 3 cycles.", "Instead of 3 cycles it used 2 cycles."),
+                     ("DDQN and MILP cost $3,768 and $4,021, respectively.",
+                      "The cost was $3,768 for DDQN and $4,021 for MILP."),
+                     ("Savings were 19.4% without retraining and 20.8% after it.",
+                      "After retraining savings were 20.8%, and 19.4% without it."),
+                     ("Bajó de 1.150 a 1.145 piezas.", "Cayó a 1.145 piezas desde 1.150.")):
+            self.assertEqual(check.order_changes(a, b), [], a)
+        self.assertEqual(check.order_changes("It grew from 6.3% to 11.8%.", "It grew to 6.3% from 11.8%."),
+                         ["«6.3» and «11.8»: they changed places"])
+        # «5% more efficient» is no rise, and «$5 m» are millions
+        self.assertEqual(check.result_changes("It reduced energy use by 5%.", "It was 5% more efficient."), [])
+        self.assertEqual(check.result_changes("It cost $5 million.", "It cost $5 m."), [])
+
+    def test_who_is_compared_with_whom(self):
+        """«lower than» -> «higher than» with no figure in it passed every check."""
+        original = "The cost of DDQN was lower than that of MILP in 27 of the 30 test days."
+        for same in ("MILP had a higher cost than DDQN in 27 of the 30 test days.",
+                     "Compared with MILP, DDQN had a lower cost in 27 of 30 days.",
+                     "In 27 of the 30 days, DDQN had a lower cost than MILP.",
+                     "DDQN gave a better result than MILP in 27 of the 30 days."):  # another scale
+            self.assertEqual(check.comparison_changes(original, same), [], same)
+        flipped = ["«DDQN» and «MILP» are compared the other way round"]
+        for other in ("The cost of MILP was lower than that of DDQN.", "DDQN had a higher cost than MILP.",
+                      "Compared with MILP, DDQN had a higher cost."):
+            self.assertEqual(check.comparison_changes(original, other), flipped, other)
+        self.assertEqual(check.comparison_changes("El coste de DDQN fue menor que el de MILP.",
+                                                  "El coste de DDQN fue mayor que el de MILP."), flipped)
+        # a name of the concepts file, not an acronym
+        self.assertEqual(check.comparison_changes(
+            "The learned policy was faster than the baseline.", "The learned policy was slower than the baseline.",
+            ["learned policy", "baseline"]), ["«baseline» and «learned policy» are compared the other way round"])
+        with tempfile.TemporaryDirectory() as tmp:
+            a, b = os.path.join(tmp, "a.txt"), os.path.join(tmp, "b.txt")
+            for path, text in ((a, original), (b, "The cost of DDQN was higher than that of MILP in 27 of the 30 days.")):
+                with open(path, "w", encoding="utf-8") as fh:
+                    fh.write(text + "\n")
+            self.assertIn(flipped[0], run(sys.executable, script("check.py"), a, b).stdout)
+            self.assertIn("COMPARISON " + flipped[0], run(sys.executable, script("review.py"), a, b).stdout)
+
+    def test_a_plus_minus_that_is_gone(self):
+        a = "A mean cost of $3,768 ± 212 a day."
+        self.assertEqual(check.spread_lost(a, "The mean cost was $3,768 (212) a day."), ["± 212"])
+        for b in ("Cost: $3,768 ± 212.", "Cost: $3,768 +/- 212.", "Cost: $3,768 (standard deviation 212).",
+                  "Cost: $3,768."):  # the last lost the figure: numbers_lost says so
+            self.assertEqual(check.spread_lost(a, b), [], b)
 
     def test_dropping_expected_to_is_a_firmer_claim(self):
         """A real try turned «is expected to reduce production costs» into «will reduce»."""
@@ -933,6 +1053,18 @@ class Rewrite(unittest.TestCase):
                          "Son 500\u00a0kW.")
         self.assertEqual(rewrite.restore_ties("A 500 kW array.", "It has 500 kW.", "~"), "It has 500 kW.")
 
+    def test_statistics_in_brackets_reach_the_model_as_one_piece(self):
+        """«(t(29) = 14.6, …)» came back as «(t = (29) = 14.6, …)»."""
+        shown, pieces = rewrite.protect_citations(
+            "It was significant (t(29) = 14.6, p < 0.001, 95% CI [$898, $1,190]) for all (n = 30), "
+            "within [0.12, 0.34] and as in [12], not in the rest (about 5%) (see Table 2).")
+        self.assertEqual(shown, "It was significant [1] for all [2], within [3] and as in [4], "
+                                "not in the rest (about 5%) (see Table 2).")
+        self.assertEqual(pieces[1], "(t(29) = 14.6, p < 0.001, 95% CI [$898, $1,190])")
+        self.assertEqual(rewrite.restore_terms("For all [2] it was significant [1] in [3], as in [4].", pieces),
+                         "For all (n = 30) it was significant (t(29) = 14.6, p < 0.001, 95% CI [$898, "
+                         "$1,190]) in [0.12, 0.34], as in [12].")
+
     def test_a_citation_repeated_in_one_sentence_is_kept_once(self):
         """3 of 6 tries of a LaTeX paragraph cited the same source after each half of a
         sentence, and were refused."""
@@ -958,6 +1090,10 @@ class Rewrite(unittest.TestCase):
         shown, cites = rewrite.protect_citations("The [1] is a [2] grid (Lee, 2019).")
         self.assertEqual(shown, "The [1] is a [2] grid [3].")
         self.assertEqual(rewrite.citation_numbers({1: "<w:r/>", 2: "<w:r/>"}, cites), [3])
+        # LaTeX with a statistic typed as text: its \\cite is still a citation
+        shown, cites = rewrite.protect_citations("It held (t(29) = 14.6, p < 0.001) in the state [1] [2].")
+        self.assertEqual(shown, "It held [1] in the state [2] [3].")
+        self.assertEqual(rewrite.citation_numbers({1: "$s_t$", 2: "~\\cite{a}"}, cites), [1, 3])
 
     def test_an_acronym_is_not_defined_again(self):
         """«We propose a joint MDP model» came back as «a joint Markov decision process (MDP)
@@ -1047,6 +1183,14 @@ class Rewrite(unittest.TestCase):
                 self.assertEqual(json.load(fh)["2"]["text"], ["The lines stay busy all day.",
                                                               "The lines rest at night."])
 
+    def test_a_price_written_as_latex_is_plain_again(self):
+        """«from $\\$0.09$ to $\\$0.24$» for «from $0.09 to $0.24»: a try refused for symbols."""
+        original = "The tariff of the plant rises from $0.09 to $0.24 per kWh in the evening of every working day."
+        out, text = self._one_paragraph(original, [
+            "plant pays a tariff that goes up from $\\$0.09$ to \\$0.24 per kWh on the evenings it works."])
+        self.assertEqual(text, "The tariff plant pays a tariff that goes up from $0.09 to $0.24 per kWh on the "
+                               "evenings it works.")
+
     def test_a_try_that_changes_a_limit_is_retried(self):
         original = "The controller cuts the cost of the plant while throughput drops by less than 0.5% a day."
         lost = "controller makes the plant cheaper to run, with a 0.5% drop in throughput every day."
@@ -1072,6 +1216,16 @@ class Rewrite(unittest.TestCase):
                          ["«at least 5» became «at most 5»", "«at most 9» became «at least 9»"])
         out, text = self._one_paragraph(original, [turned, turned])
         self.assertIn("(limit turned round)", out)
+        self.assertEqual(text, original)
+
+    def test_a_try_with_another_result_is_never_used(self):
+        original = "In the case study, doubling the battery capacity reduced the total cost by a further 4.2%."
+        wrong = "study we ran shows that a battery twice as large increased the total cost by another 4.2%."
+        out, text = self._one_paragraph(original, [wrong, wrong])
+        self.assertIn("(result changed)", out)
+        args = argparse.Namespace(max_copied=0.6, max_tells=None)  # the refused sheet says which
+        self.assertEqual(rewrite.refusal("(result changed)", (original, "The " + wrong), [], args, "en")[0],
+                         "(result changed: 4.2: «reduced» became «increased»)")
         self.assertEqual(text, original)
 
     def test_a_try_written_without_accents_is_retried(self):
@@ -2409,6 +2563,27 @@ class Latex(unittest.TestCase):
                 r = run(sys.executable, script("convert.py"), final, "-o", pdf)
                 self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
+    def test_a_statistic_typed_as_text_is_kept_whole(self):
+        text = ("\\begin{document}\nThe cost of the plant was lower over the days "
+                "(t(29) = 14.6, $p$ < 0.001) in every line~\\cite{s20} of the factory.\n\\end{document}\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            for f in (rewrite.BASE, rewrite.ADAPTER):
+                open(os.path.join(tmp, f), "w").close()
+            fake, seen = os.path.join(tmp, "fake.py"), os.path.join(tmp, "seen")
+            with open(fake, "w", encoding="utf-8") as fh:
+                fh.write(f"import sys\na = sys.argv\nopen({seen!r}, 'w').write(open(a[a.index('-f') + 1]).read())\n"
+                         "sys.stdout.write(' paid for running the plant fell on those days [1] for each of its "
+                         "lines [2].\\n</target_text>')\n")
+            src, out = os.path.join(tmp, "a.tex"), os.path.join(tmp, "b.tex")
+            with open(src, "w", encoding="utf-8") as fh:
+                fh.write(text)
+            env = dict(os.environ, HUMANIZE_MODEL_DIR=tmp, HUMANIZE_LLAMA=fake)
+            env.pop("HUMANIZE_SERVER", None)
+            r = run(sys.executable, script("rewrite.py"), src, "-o", out, "--tries", "1", env=env)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn("over the days [1] in every line [2] of the factory", read(seen))
+            self.assertIn("(t(29) = 14.6, $p$ < 0.001) for each of its lines~\\cite{s20}.", read(out))
+
     def test_a_try_that_loses_an_author_cited_by_name_is_not_used(self):
         with tempfile.TemporaryDirectory() as tmp:
             r, src, out = self._rewrite_paper(tmp, drop_names=True)
@@ -2917,7 +3092,7 @@ class Server(unittest.TestCase):
     TEXT = ("The supervisor cuts costs on every line of the plant, day after day, as planned.\n\n"
             "A second paragraph also cuts its words here and there, in the same old way.\n")
 
-    def _setup(self, server_code):
+    def _setup(self, server_code, slots="1", text=TEXT, extra=("--tries", "1", "--max-copied", "1")):
         tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, tmp, True)
         for f in (rewrite.BASE, rewrite.ADAPTER):
@@ -2937,11 +3112,12 @@ class Server(unittest.TestCase):
             fh.write(server_code.replace("LOG", repr(log)))
         src, out = os.path.join(tmp, "in.txt"), os.path.join(tmp, "out.txt")
         with open(src, "w", encoding="utf-8") as fh:
-            fh.write(self.TEXT)
-        env = dict(os.environ, HUMANIZE_MODEL_DIR=tmp, HUMANIZE_LLAMA=cli, HUMANIZE_SERVER="1",
+            fh.write(text)
+        env = dict(os.environ, HUMANIZE_MODEL_DIR=tmp, HUMANIZE_LLAMA=cli, HUMANIZE_SERVER=slots,
                    HUMANIZE_LLAMA_SERVER=server)
-        r = run(sys.executable, script("rewrite.py"), src, "-o", out, "--tries", "1",
-                "--max-copied", "1", "--threads", "1", env=env)
+        if "--candidates" in extra:
+            shutil.copy(src, out)
+        r = run(sys.executable, script("rewrite.py"), src, "-o", out, "--threads", "1", *extra, env=env)
         return r, read(out), read(log).split()
 
     def test_the_model_is_loaded_once_and_every_try_is_a_request(self):
@@ -2973,6 +3149,56 @@ class Server(unittest.TestCase):
         self.assertIn("Model loaded once in llama-server", r.stdout)
         self.assertEqual(log, ["start", "request", "request"])  # never the CLI
         self.assertEqual(out.count("reduces"), 2)
+
+    # four requests must be in at the same time before any is answered
+    TOGETHER = (
+        "import http.server, json, sys, threading\n"
+        "args = sys.argv[1:]\n"
+        "open(LOG, 'a').write('np' + args[args.index('-np') + 1] + ' c' + args[args.index('-c') + 1] + '\\n')\n"
+        "gate, lock, count = threading.Barrier(4, timeout=20), threading.Lock(), [0]\n"
+        "OUT = [' does cut what the plant pays every day, and no one minds.',\n"
+        "       ' could lower what the plant pays on each of its days.',\n"
+        "       ' will clearly lower what the plant pays each day.',\n"
+        "       ' it.']\n"
+        "class Handler(http.server.BaseHTTPRequestHandler):\n"
+        "    def log_message(self, *a):\n"
+        "        pass\n"
+        "    def answer(self, data):\n"
+        "        self.send_response(200)\n"
+        "        self.end_headers()\n"
+        "        self.wfile.write(json.dumps(data).encode('utf-8'))\n"
+        "    def do_GET(self):\n"
+        "        self.answer({'status': 'ok'})\n"
+        "    def do_POST(self):\n"
+        "        self.rfile.read(int(self.headers['Content-Length']))\n"
+        "        with lock:\n"
+        "            n, count[0] = count[0], count[0] + 1\n"
+        "        gate.wait()\n"
+        "        self.answer({'content': OUT[n % 4]})\n"
+        "port = int(args[args.index('--port') + 1])\n"
+        "http.server.ThreadingHTTPServer(('127.0.0.1', port), Handler).serve_forever()\n")
+    HEDGED = "The plan may reduce the daily costs of the plant over the whole year.\n"
+
+    def test_several_tries_at_once_and_the_most_faithful_is_kept(self):
+        r, out, log = self._setup(self.TOGETHER, "4", self.HEDGED, ("--tries", "4"))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(log, ["np4", "c16384"])  # each try keeps its whole context; never the CLI
+        self.assertIn("4 tries at once", r.stdout)
+        self.assertIn("done, the most faithful of 4 tries", r.stdout)
+        # «may» kept: the others drop the hedge, add a negation or «clearly», or are cut short
+        self.assertEqual(out.strip(), "The plan could lower what the plant pays on each of its days.")
+
+    def test_candidates_are_written_at_once_too(self):
+        r, _, log = self._setup(self.TOGETHER, "4", self.HEDGED, ("--only", "1", "--candidates", "3", "--tries", "2"))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(log, ["np4", "c16384"])
+        self.assertEqual(len(re.findall(r"^Paragraph 1: \S+p01-\d\.txt", r.stdout, re.M)), 3)
+
+    def test_the_setting_says_how_many(self):
+        for value, slots in (("", 0), ("0", 0), ("no", 0), ("1", 1), ("yes", 1), ("ON", 1), ("4", 4), ("99", 8)):
+            self.assertEqual(rewrite.server_slots({"HUMANIZE_SERVER": value}), slots, value)
+        self.assertEqual(rewrite.server_slots({}), 0)
+        self.assertEqual(rewrite.at_once(), 1)  # no server: one llama-completion at a time
 
     def test_a_server_that_does_not_start_leaves_every_try_to_llama_completion(self):
         r, out, log = self._setup("import sys\nopen(LOG, 'a').write('start\\n')\nsys.exit(1)\n")

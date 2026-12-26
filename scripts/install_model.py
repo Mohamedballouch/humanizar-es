@@ -474,7 +474,7 @@ def main():
         print("  runs on: the GPU" + (f" ({'; '.join(found)})" if found else ""))
     server = rewrite.server_binary()
     if server:
-        on = os.environ.get("HUMANIZE_SERVER", "").strip().lower() in ("1", "yes", "on", "true")
+        on = rewrite.server_slots()
         print(f"  llama-server: {server}"
               + ("" if on else " (HUMANIZE_SERVER=1 loads the model once per run, not per try)"))
     elif os.environ.get("HUMANIZE_SERVER"):
