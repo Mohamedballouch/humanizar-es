@@ -2,7 +2,7 @@
 name: humanize-research
 description: Rewrites AI-generated text and research papers (English or Spanish) so AI detectors read it as human, saying exactly the same thing: every figure, citation and quotation kept. A local base model without chat training (Qwen3-4B-Base + HIP, llama.cpp) rewrites each paragraph; scripts guard fidelity (concepts, figures, quotes, references, links, LaTeX placeholders), rebuild the rhythm (join.py --pauses 2), flag AI tells (tells.py) and select candidates for what a detector still flags. Measured at 0% in Grammarly, 0% in ZeroGPT and 0% AI in GPTZero on a test essay. Takes text, Markdown, LaTeX papers, Word theses and reports (.docx) and PDF (convert.py). Use when asked to "humanize" text or a paper, "make it not detectable as AI", "pass Grammarly/GPTZero/Turnitin", "remove AI tells", or in Spanish "humaniza este texto", "que no lo detecte el detector de IA".
 metadata:
-  version: "5.12.0"
+  version: "5.13.0"
   languages: en, es
   evidence: references/evidence.md
 ---
@@ -216,7 +216,10 @@ on the CPU, free. With a GPU, `HUMANIZE_GPU=1` (set before the session starts) r
 there, much faster; `install_model.py` says whether llama.cpp sees the GPU. For a thesis or
 any long run, suggest `HUMANIZE_SERVER=1` too: the model is loaded once, in llama.cpp's own
 server on 127.0.0.1, instead of once per try (on 4 CPU cores a try's overhead fell from 6.5 s
-to 0.1–3 s, about a fifth of each try; more with a GPU). Like the GPU, it is the user's
+to 0.1–3 s, about a fifth of each try; more with a GPU). `HUMANIZE_SERVER=4` writes four
+tries of a paragraph at once, twice as fast as one by one on 4 cores, and keeps the most
+faithful of those that pass: best for a paper full of terms and figures, where first tries
+are often refused (about 2 GB more memory: not on a computer with 8 GB). Like the GPU, it is the user's
 setting; without `llama-server`, or if it stops, the tries run as before. If your
 environment cuts long commands, run it in the background and read its output: `rewrite.py`
 saves the file after every paragraph and prints its progress. A thesis or a long report
@@ -255,7 +258,13 @@ the original's way of writing each figure («18.4» -> «18,4», «150 mil» -> 
 -> «37 %»), its spelling («optimisation», «costo» for «coste»), the accents of names and of
 «-ción», the unbreakable space of «500~kW», and an acronym the model defines again. A try that turns a limit into a value («less than 0.5%» -> «0.5%») or writes
 Spanish without accents is retried; if every try does it, the closest is kept and the report
-says what to put back. A try that changes a URL, a link or `inline code` is never used. List items are reported as `3.2` (paragraph 3,
+says what to put back. A try that keeps every figure and changes the result is never used:
+another unit («2 ms» -> «2 s»), a rise for a fall («reduced the cost by 4.2%» -> «increased»),
+two values that changed places («$3,768 for DDQN and $4,021 for MILP»), a finding on the other
+side of «significant» («smaller but still significant (p = 0.012)» came back as «not
+significant but still smaller»). Statistics in brackets («(t(29) = 14.6, p < 0.001)») are
+locked, as citations are. A try that changes a
+URL, a link or `inline code` is never used. List items are reported as `3.2` (paragraph 3,
 item 2); `--only` takes the paragraph number.
 
 ### 6. Review and fix, BEFORE joining (blocking)
@@ -302,7 +311,9 @@ figure lost or added (or its currency sign lost), a negation added («made after
 «generated without having seen»; phrases that negate nothing, «not only», «X, if not Y»,
 «no solo», «sin embargo», are not counted, nor a negation that stayed with another word
 after it, «cannot react» -> «cannot respond»), a limit on a figure gone or new («decreases
-by less than 0.5%» -> «only a 0.5% reduction», in a real run),
+by less than 0.5%» -> «only a 0.5% reduction», in a real run), **another result with the
+same figures** (RESULT: a unit, a rise for a fall, significant or not, two values or the names
+around them that changed places; «p < 0.001» -> «p = 0.001» is a LIMIT),
 a claim made firmer (a hedge like «may» dropped, «significant» or «demonstrates» added), a
 concept or an acronym's definition missing, a sentence dropped or added, a pair with
 little in common, a pair copied word for word. On four real runs of a journal abstract it
@@ -443,7 +454,7 @@ concept, change a quote, invent a reference or copy the original are already dis
 Each candidate is printed with its tells score, its length («129 words (+4)»: the model
 tends to write longer, and an abstract has a word limit) and the review sheet's flags (a
 negation added or lost, a claim made firmer, a comparison flipped, a limit on a figure
-gone), and the list ends fewest flags, then fewest tells, then shortest, first: read the
+gone, another result), and the list ends fewest flags, then fewest tells, then shortest, first: read the
 flagged ones with most care.
 `--max-tells 2` also discards tries above that score (it costs more tries).
 

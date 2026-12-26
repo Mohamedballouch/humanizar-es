@@ -1,5 +1,38 @@
 # Changelog
 
+## 5.13.0 — December 26, 2026
+
+**A results section: the same figures and another result** (references/evidence.md §2k).
+
+The model wrote «not significant but still smaller (p = 0.012)» for «smaller but still
+significant (p = 0.012)», and the try was accepted: every figure was there. Tried by hand, so
+were 8 of 9 errors that falsify a results section.
+
+- **A try that changes a result is never used**, as one that invents a figure: a finding on the
+  other side of «significant» (read beside its p-value), another unit («2 ms» -> «2 s», «$150
+  billion» -> «$150 million»), a rise for a fall («reduced the cost by 4.2%» -> «increased»),
+  two values that changed places («$3,768 for DDQN and $4,021 for MILP», «from 1,150 to
+  1,145»). The order alone proves nothing, since a sentence may be turned round whole: it
+  takes «from» and «to», the names, or the words around the figures, found beside the other
+  one. `check.py` lists them (RESULTS), `review.py` flags the pair (RESULT) and candidates
+  carry them.
+- **Who is compared with whom**: «the cost of DDQN was lower than that of MILP» -> «higher» is a
+  COMPARISON flag, and «MILP had a higher cost than DDQN» is not: it says the same.
+- **A statistic in brackets reaches the model as one piece**, like a citation: «(t(29) = 14.6,
+  p < 0.001, 95% CI [$898, $1,190])», «(n = 30)», and an interval «[0.12, 0.34]». As words it
+  came back as «(t = (29) = 14.6, …)».
+- **`HUMANIZE_SERVER=4` writes four tries of a paragraph at once** and keeps the most faithful
+  of those that pass: fewest flags of the review sheet, then fewest AI tells, then the
+  closest in length. One pass over the model serves all four: 18.2 tokens a second against
+  9.0 one by one on 4 CPU cores. Candidates are written together too. `1` is as before.
+- **«p < 0.001» is a limit**: «p = 0.001» is flagged, «p below 0.001» is not.
+- **Limits refuse less**: «below the limit of 1.5 cycles» is read as a limit, so «less than the
+  recommended maximum of 1.5» is the same one; 5.12.0 refused 2 of 8 good tries of a real
+  paragraph for that. Only a limit that is lost costs a retry; a new one is a flag.
+- **«$\$0.09$»**, which the model writes for «$0.09», is made plain; it cost a try.
+- **«±»**: «+/-», which the model writes for it, is put back, and a spread that lost it
+  («3,768 (212)») counts as a lost figure unless it is called a standard deviation.
+
 ## 5.12.0 — December 25, 2026
 
 **What the same paper in Spanish and in LaTeX showed: figures refused for how they were

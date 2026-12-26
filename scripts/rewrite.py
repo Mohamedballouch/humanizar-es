@@ -36,6 +36,8 @@ an older PC. HUMANIZE_GPU=1 puts the model on the GPU (a llama.cpp built for it,
 free GPU memory); HUMANIZE_GPU=20 puts only 20 of its 36 layers there. HUMANIZE_SERVER=1
 loads the model once for the whole run, in llama.cpp's own server on 127.0.0.1, instead
 of once per try; without llama-server, or if it fails, every try runs llama-completion.
+HUMANIZE_SERVER=4 writes four tries at once, twice as fast on 4 cores, and keeps the most
+faithful of those that pass.
 Install first: python3 scripts/install_model.py  (about 4.6 GB in ~/.cache/humanizar-es/hip)
 
 usage:
@@ -45,8 +47,10 @@ usage:
 """
 import argparse
 import collections
+import concurrent.futures
 import copy
 import difflib
+import itertools
 import json
 import os
 import re
@@ -55,6 +59,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -220,12 +225,36 @@ def rewrite_paragraph(paragraph, threads=4, temperature=1.0, lead=None, lang=Non
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".txt", delete=False) as fh:
         fh.write(prompt)
     try:
-        return clean_output(lead, _run_llama(fh.name, paragraph, threads, temperature))
+        with ONE_PROCESS:
+            return clean_output(lead, _run_llama(fh.name, paragraph, threads, temperature))
     finally:
         os.remove(fh.name)
 
 
 SERVER = None  # the llama-server of this run, with the model loaded (HUMANIZE_SERVER=1)
+ONE_PROCESS = threading.Lock()  # llama-completion loads the whole model: never two at a time
+
+
+def server_slots(environ=None):
+    """Tries llama-server writes at once: HUMANIZE_SERVER=4 is four, 1 (or yes, on) one, and
+    0 stands for no server. Each pass over the model then serves all of them."""
+    value = (os.environ if environ is None else environ).get("HUMANIZE_SERVER", "").strip().lower()
+    if value in ("yes", "on", "true"):
+        return 1
+    return min(int(value), 8) if value.isdigit() else 0
+
+
+def at_once():
+    """How many tries this run can write together now: one without a server."""
+    return SERVER.slots if SERVER is not None and SERVER.proc.poll() is None else 1
+
+
+def together(call, times):
+    """The results of `times` calls made at once, in order."""
+    if times == 1:
+        return [call()]
+    with concurrent.futures.ThreadPoolExecutor(times) as pool:
+        return [f.result() for f in [pool.submit(call) for _ in range(times)]]
 
 
 def server_binary():
@@ -249,13 +278,13 @@ class Server:
     to it) before writing a word. Same sampling as llama-completion; a failure of any kind
     makes complete() return None, and the try runs llama-completion instead."""
 
-    def __init__(self, binary, threads, context):
+    def __init__(self, binary, threads, context, slots=1):
         with socket.socket() as probe:  # a free port
             probe.bind(("127.0.0.1", 0))
             self.port = probe.getsockname()[1]
-        self.context = context
+        self.context, self.slots = context, slots
         cmd = [binary, "-m", base_model_path(), "--lora", adapter_path(), *device_args(),
-               "-t", str(threads), "-c", str(context), "-np", "1",
+               "-t", str(threads), "-c", str(context * slots), "-np", str(slots),
                "--host", "127.0.0.1", "--port", str(self.port)]
         if binary.endswith(".py"):  # a fake server, for the tests
             cmd = [sys.executable] + cmd
@@ -331,7 +360,8 @@ class Server:
 def start_server(threads, paragraphs, fmt):
     """The run's Server when HUMANIZE_SERVER=1 and llama-server starts, else None. Its
     context fits the longest paragraph of the document."""
-    if os.environ.get("HUMANIZE_SERVER", "").strip().lower() not in ("1", "yes", "on", "true"):
+    slots = server_slots()
+    if not slots:
         return None
     binary = server_binary()
     if not binary:
@@ -342,14 +372,14 @@ def start_server(threads, paragraphs, fmt):
     generated = longest * 3 + 100
     context = context_size(" ".join(["w"] * longest), generated)
     t0 = time.time()
-    server = Server(binary, threads, context)
+    server = Server(binary, threads, context, slots)
     if not server.ready():
         print("HUMANIZE_SERVER: llama-server did not start; every try runs llama-completion.\n"
               + server.tail(), flush=True)
         server.stop()
         return None
-    print(f"Model loaded once in llama-server ({time.time() - t0:.0f} s, context {context}).",
-          flush=True)
+    print(f"Model loaded once in llama-server ({time.time() - t0:.0f} s, context {context}"
+          + (f", {slots} tries at once" if slots > 1 else "") + ").", flush=True)
     return server
 
 
@@ -620,12 +650,14 @@ def acceptable(p, r, wanted, concepts, max_copied, max_tells=None, lang="en"):
         return "(figure added)", 0.0
     if check.bounds_flipped(p, r):
         return "(limit turned round)", 0.0
+    if check.result_changes(p, r, [v for _, vs in concepts for v in vs]):
+        return "(result changed)", 0.0
     share = copied_share(p, r)
     if share > max_copied:
         return "(copied)", share
-    if numbers_lost(p, r) or check.percent_lost(p, r):
+    if numbers_lost(p, r) or check.percent_lost(p, r) or check.spread_lost(p, r):
         return "(number changed)", share
-    if check.bound_changes(p, r):
+    if check.limits_lost(p, r):
         return "(limit changed)", share
     if max_tells is not None and tells.score(r, lang) > max_tells:
         return "(AI tells)", share
@@ -797,8 +829,13 @@ def parse_only(spec, count):
 # and a lone «(2021)» lost its author («… are noisy (2021)»), a locked «Wang (2021)» its
 # grammar («… are noisy [3]»). Its authors are concepts instead (check.cited_authors).
 NUMBERED = r"\[\d+(?:\s*[,;–-]\s*\d+)*\]"
+# So does a statistic in brackets, «(t(29) = 14.6, p < 0.001, 95% CI [898, 1190])», «(n = 30)»,
+# and an interval «[0.12, 0.34]»: as words, a real try wrote «(t = (29) = 14.6, …».
+STATISTIC = (r"\((?=(?:[^()]|\([^()]*\))*?[=<>≤≥]\s*[-−$€£¥]?\d)(?:[^()]|\([^()]*\)){3,250}\)"
+             r"|\[\s*[-−$€£¥]?\d[\d.,]*%?\s*[,;]\s*[-−$€£¥]?\d[\d.,]*%?\s*\]")
 CITATION = re.compile(
-    r"\[\^[^\]\s]+\]"
+    STATISTIC +
+    r"|\[\^[^\]\s]+\]"
     r"|" + NUMBERED + r"(?:\s*[,;–-]\s*" + NUMBERED + r")*"
     r"|" + check.PARENTHETICAL +
     r"|(?<![\w$\\])\$(?=\S)[^$\n]{1,200}?(?<=\S)\$(?!\d)"
@@ -898,8 +935,8 @@ def citation_numbers(pieces, cites):
     model as «[2]» too, and protect_citations() sees that as a numbered citation: dropping
     one of those would drop a word."""
     pieces = pieces or {}
-    of_word = {f"[{k}]" for k in pieces} if cites else set()
-    return [k for k, x in (cites or pieces).items() if is_citation(x) and x not in of_word]
+    inner = {f"[{k}]": x for k, x in pieces.items()}  # what «[2]» stands for, seen twice
+    return [k for k, x in (cites or pieces).items() if is_citation(inner.get(x, x))]
 
 
 def acronyms_defined_again(p, r):
@@ -951,13 +988,16 @@ def one_try(p, args, concepts, lang, lead=None):
         visible, pieces, plain_p = p, None, p
     terms, cites = {}, {}
     shown = visible
-    if fmt != "latex":  # in LaTeX, \cite and math are placeholders already
+    # in LaTeX, \cite and math are placeholders already, but not a statistic typed as text
+    if fmt != "latex" or re.search(STATISTIC, visible):
         shown, cites = protect_citations(visible)
     if getattr(args, "protect_terms", False) and concepts:
         shown, terms = protect_terms(shown, concepts)
     r = repair_brackets(shown, rewrite_paragraph(shown, args.threads, args.temperature, lead, lang))
     if fmt != "latex" and "\\%" not in shown:
         r = r.replace("\\%", "%")  # HIP writes LaTeX's «\%» for a plain «%» now and then
+    if fmt != "latex" and "\\$" not in shown:  # «$\$0.09$» and «\$0.09» for a plain «$0.09»
+        r = re.sub(r"\$?\\\$(\d[\d.,]*\d|\d)\$?(?!\d)", r"$\1", r)
     if fmt != "latex" and "$" not in shown:  # and «$B=3$» for a plain «B = 3»
         r = re.sub(r"\$([^$\n]{1,60})\$", r"\1", r)
     r = drop_repeated_citations(r, citation_numbers(pieces, cites))
@@ -975,6 +1015,8 @@ def one_try(p, args, concepts, lang, lead=None):
             return "(citation or formula lost or repeated)", 0.0, None, raw
     unaccented = written_without_accents(visible, r, lang)
     r = acronyms_defined_again(visible, r)
+    if "±" in visible:  # the model may write it on a keyboard's keys
+        r = re.sub(r"(?<=[\d%])\s*\+\s?/?\s?[-−–]\s*(?=[$€£¥]?\d)", " ± ", r)
     r = restore_words(visible, restore_figure_spelling(visible, r), lang)
     r = restore_percent_spacing(visible, restore_percent_signs(visible, r))
     r = restore_currency_signs(visible, r)  # in LaTeX too: «\$150» reaches the model as «$150»
@@ -1023,6 +1065,9 @@ def refusal(problem, plain, concepts, args, lang):
     if not plain:
         return problem, None, [], None
     pp, pr = plain
+    if problem == "(result changed)":  # say which: the figures are all there
+        what = check.result_changes(pp, pr, [v for _, vs in concepts for v in vs])
+        return f"(result changed: {'; '.join(what)})", pr, [], None
     if problem.startswith("("):  # cut short, a figure added…: what it lost follows from that
         return problem, pr, [], None
     wanted, kept = concepts_in(pp, concepts), concepts_in(pr, concepts)
@@ -1040,26 +1085,38 @@ def only_problem(tries):
                                if len(missing) == 1 and rest is None)
 
 
+def faithful(plain, lang):
+    """How a try that passed compares with another, best first: the flags the review sheet
+    would raise, then AI tells, then how much longer it came out."""
+    pp, pr = plain
+    return len(meaning_flags(pp, pr)), tells.score(pr, lang), abs(len(pr.split()) - len(pp.split()))
+
+
 def rewrite_unit(p, args, concepts, lang, lead=None):
     """One paragraph or list item through its tries: (text, tries used, fallback, lost).
     fallback is the soft problem of a kept try that was not clean (None if it was);
     lost counts the problems of the tries when the original had to be kept. --lead is
     for paragraphs: every item of a list opening with the same words would be a tell."""
-    soft, lost = [], Lost()
-    for n in range(1, args.tries + 1):
-        problem, share, text, plain = one_try(p, args, concepts, lang, lead)
-        if problem is None:
-            return text, n, None, lost
-        if problem in SOFT:
-            pp, pr = plain
-            metric = (tells.score(pr, lang) if problem == "(AI tells)" else
-                      len(numbers_lost(pp, pr)) if problem == "(number changed)" else
-                      len(symbols_added(pp, pr)) if problem == "(symbols added)" else
-                      len(check.bound_changes(pp, pr)) if problem == "(limit changed)" else share)
-            soft.append((SOFT.index(problem), metric, text, problem))
-        else:
-            lost[problem] += 1
-            lost.tries.append(refusal(problem, plain, concepts, args, lang))
+    soft, lost, n = [], Lost(), 0
+    while n < args.tries:
+        batch = min(at_once(), args.tries - n)
+        good = []
+        for problem, share, text, plain in together(lambda: one_try(p, args, concepts, lang, lead), batch):
+            n += 1
+            if problem is None:
+                good.append((faithful(plain, lang) if batch > 1 else (), n, text))
+            elif problem in SOFT:
+                pp, pr = plain
+                metric = (tells.score(pr, lang) if problem == "(AI tells)" else
+                          len(numbers_lost(pp, pr)) if problem == "(number changed)" else
+                          len(symbols_added(pp, pr)) if problem == "(symbols added)" else
+                          len(check.limits_lost(pp, pr)) if problem == "(limit changed)" else share)
+                soft.append((SOFT.index(problem), metric, text, problem))
+            else:
+                lost[problem] += 1
+                lost.tries.append(refusal(problem, plain, concepts, args, lang))
+        if good:  # several written at once: the one with the fewest flags
+            return min(good, key=lambda g: g[:2])[2], n, None, lost
     if soft:
         _, _, r, problem = min(soft, key=lambda c: (c[0], c[1]))
         return r, args.tries, problem, lost
@@ -1079,9 +1136,10 @@ def note(report, label, p, text, fallback, lost, lang, fmt="text"):
     elif fallback == "(AI tells)":
         report["tells"].append(f"{label} (score {tells.score(text, lang)})")
     elif fallback == "(number changed)":
-        report["numbers"].append(f"{label} ({', '.join(numbers_lost(p, text) + check.percent_lost(p, text))})")
+        gone = numbers_lost(p, text) + check.percent_lost(p, text) + check.spread_lost(p, text)
+        report["numbers"].append(f"{label} ({', '.join(gone)})")
     elif fallback == "(limit changed)":
-        report["limits"].append(f"{label} ({'; '.join(check.bound_changes(p, text))})")
+        report["limits"].append(f"{label} ({'; '.join(check.limits_lost(p, text))})")
     elif fallback == "(accents dropped)":
         report["accents"].append(label)
     elif fallback == "(symbols added)":
@@ -1217,7 +1275,7 @@ def rewrite_block(i, p, args, concepts, lang, report):
         whole = args
         if long_:  # a long paragraph gets fewer whole tries, then parts
             whole = copy.copy(args)
-            whole.tries = min(args.tries, AUTO_WHOLE_TRIES)
+            whole.tries = min(args.tries, max(AUTO_WHOLE_TRIES, at_once()))
         text, n, fallback, lost = rewrite_unit(p, whole, concepts, lang, args.lead)
         if text == p and long_:  # a long paragraph kept losing terms
             runs = parts(p, fmt, AUTO_PARTS_WORDS)
@@ -1240,7 +1298,8 @@ def rewrite_block(i, p, args, concepts, lang, report):
         return join_parts(out, p, fmt), f"one paragraph in {len(runs)} parts, {done} rewritten"
     note(report, str(i), p, text, fallback, lost, lang, fmt)
     status = ("unchanged" if text == p else f"done, {FALLBACK_STATUS[fallback]} {n} tries"
-              if fallback else f"done, try {n}" if n > 1 else "done")
+              if fallback else "done" if n == 1 else f"done, the most faithful of {n} tries"
+              if at_once() > 1 else f"done, try {n}")
     return text, status
 
 
@@ -1289,12 +1348,8 @@ def write_part_candidates(i, p, current, entry, args, concepts, lang):
     k, fmt, unit = args.part, getattr(args, "fmt", "text"), unit_args(args)
     folder = args.output + ".candidates"
     os.makedirs(folder, exist_ok=True)
-    found, tries, written = 0, 0, []
-    while found < args.candidates and tries < args.candidates * args.tries:
-        tries += 1
-        cand = one_candidate(run, unit, concepts, lang)
-        if cand is None:
-            continue
+    found, tally, written = 0, [0], []
+    for cand in itertools.islice(candidates_of(run, unit, concepts, lang, tally), args.candidates):
         found += 1
         text = cand[0]
         whole = with_part(current, p, entry, k, text, fmt)
@@ -1313,7 +1368,7 @@ def write_part_candidates(i, p, current, entry, args, concepts, lang):
         print(f"Paragraph {i}, part {k}: {path} (tells {written[-1][1]}, {grown}"
               + (f"; flags: {'; '.join(flags)}" if flags else "") + f"): {text}", flush=True)
     if found < args.candidates:
-        print(f"Paragraph {i}, part {k}: only {found} acceptable of {tries} tries", flush=True)
+        print(f"Paragraph {i}, part {k}: only {found} acceptable of {tally[0]} tries", flush=True)
     ranking(i, written, f", part {k}")
     return True
 
@@ -1456,6 +1511,18 @@ def run_paragraphs(args, frame, paragraphs, kept, only, concepts, lang):
     return 0
 
 
+def candidates_of(p, args, concepts, lang, tally):
+    """Acceptable versions of block p, as many tries at a time as the server writes; tally[0]
+    counts the tries. The caller stops when it has enough."""
+    limit = args.candidates * args.tries
+    while tally[0] < limit:
+        batch = min(at_once(), limit - tally[0])
+        for got in together(lambda: one_candidate(p, args, concepts, lang), batch):
+            tally[0] += 1
+            if got is not None:
+                yield got
+
+
 def one_candidate(p, args, concepts, lang):
     """(text, copied share) of one acceptable version of block p, or None. A list gets
     each item rewritten; a candidate with an item left as the original is not one."""
@@ -1517,7 +1584,9 @@ def meaning_flags(source, text, fmt="text"):
         out.append("hedge dropped " + ", ".join(f"«{x}»" for x in hedges))
     if boosters:
         out.append("claim firmer " + ", ".join(f"«{x}»" for x in boosters))
-    return out + check.comparison_changes(a, b) + check.bound_changes(a, b)
+    return (out + check.comparison_changes(a, b) + check.bound_changes(a, b)
+            + check.unit_changes(a, b) + check.direction_changes(a, b) + check.significance_changes(a, b)
+            + check.order_changes(a, b))
 
 
 def ranking(i, written, label=""):
@@ -1535,13 +1604,8 @@ def write_candidates(args, i, p, concepts, lang="en"):
     one that passes adds no chat fingerprint, since the same base model wrote them all."""
     folder = args.output + ".candidates"
     os.makedirs(folder, exist_ok=True)
-    found, tries, written = 0, 0, []
-    while found < args.candidates and tries < args.candidates * args.tries:
-        tries += 1
-        got = one_candidate(p, args, concepts, lang)
-        if got is None:
-            continue
-        r, share = got
+    found, tally, written = 0, [0], []
+    for r, share in itertools.islice(candidates_of(p, args, concepts, lang, tally), args.candidates):
         found += 1
         fmt = getattr(args, "fmt", "text")
         ext = {"latex": ".tex", "docx": ".xml"}.get(fmt, ".txt")
@@ -1560,7 +1624,7 @@ def write_candidates(args, i, p, concepts, lang="en"):
               + (f": {tells.summary(hits)}" if hits else "")
               + (f"; flags: {'; '.join(flags)}" if flags else "") + ")", flush=True)
     if found < args.candidates:
-        print(f"Paragraph {i}: only {found} acceptable of {tries} tries", flush=True)
+        print(f"Paragraph {i}: only {found} acceptable of {tally[0]} tries", flush=True)
     ranking(i, written)
 
 

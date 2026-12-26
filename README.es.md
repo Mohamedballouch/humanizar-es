@@ -295,6 +295,13 @@ quinta parte de cada intento; con GPU, donde escribir un párrafo es rápido, la
 ser mayor (no medido). Si falta `llama-server` o se detiene, los intentos usan
 llama-completion como antes.
 
+**Varios intentos a la vez.** `export HUMANIZE_SERVER=4` escribe juntos cuatro intentos de un
+párrafo y se queda con el más fiel de los que pasan (menos avisos de la hoja de revisión y
+luego menos señales de IA). Cuatro a la vez salieron el doble de rápido que uno por uno en 4
+núcleos de CPU (18,2 frente a 9,0 tokens por segundo): un párrafo que pasa al primer intento
+tarda más, y uno que necesita tres o más tarda menos. Necesita unos 2 GB más de memoria que de
+uno en uno: no es para un ordenador con 8 GB.
+
 ---
 
 ## Úsalo a mano
@@ -339,7 +346,8 @@ python3 scripts/rewrite.py mi-texto.txt -o reescrito.txt --concepts concepts.txt
 `review.py` pone cada oración del original junto a la de la reescritura y marca dónde suele
 cambiar el sentido: una cifra, una negación, una afirmación más firme, una comparación que
 puede haberse invertido («outperform» -> «outperformed by»), un límite de una cifra que
-desaparece («menos de 0,5 %» -> «0,5 %»), una oración perdida o agregada. Lee cada par. El
+desaparece («menos de 0,5 %» -> «0,5 %»), las mismas cifras con otro resultado (una unidad, una
+subida por una bajada, dos valores que cambiaron de sitio), una oración perdida o agregada. Lee cada par. El
 modelo se come los signos de moneda igual que el `%`; `rewrite.py` devuelve ambos
 («$150 billion») y escribe las cifras y la ortografía como el original («18,4 %», no
 «18.4%»; «coste», no «costo»). `check.py` también nombra las palabras que perdieron la tilde.
@@ -493,7 +501,7 @@ No. Cambia quién escribió las oraciones y su ritmo, no la ortografía.
 Tres de los cuatro ensayos llegaron a 0% en Grammarly, y el más reciente pasa Grammarly,
 GPTZero y ZeroGPT a la vez. Lo que puede ser determinista lo es (la unión usa una semilla
 fija; ZeroGPT da el mismo número al mismo texto), la salida que copia el original se
-rechaza, y 221 pruebas corren en cada cambio en Ubuntu, macOS y Windows. Los detectores
+rechaza, y 234 pruebas corren en cada cambio en Ubuntu, macOS y Windows. Los detectores
 cambian con el tiempo; por eso cada sesión lleva controles.
 
 **¿La selección manda mi texto a algún lado?**
@@ -550,7 +558,7 @@ humanizar-es/
 │   └── join.py              etapa 3: reconstruye el ritmo de cada párrafo
 ├── examples/                ejemplos completos en español y en inglés
 ├── references/              todas las mediciones y cómo medir
-└── tests/                   221 pruebas en Ubuntu, macOS y Windows (sin red ni modelo)
+└── tests/                   234 pruebas en Ubuntu, macOS y Windows (sin red ni modelo)
 ```
 
 Los nombres viejos de los scripts (`hip.py`, `unir.py`, `verificar_fidelidad.py`,

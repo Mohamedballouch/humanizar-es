@@ -84,7 +84,45 @@ OPPOSITES = (("superior", "inferior"), ("better", "worse"), ("outperform", "unde
              ("mejor", "peor"))  # word beginnings: «outperforms», «worsened»
 
 
-def comparison_changes(original, variant):
+# «DDQN was lower than MILP» and «MILP was higher than DDQN» say one thing; each row is a
+# scale of its own, so that «a lower cost» is not set against «a better result».
+SCALES = ((r"lower|smaller|less|fewer|menor(?:es)?|menos|inferior(?:es)?",
+           r"higher|larger|greater|more|mayor(?:es)?|mas|superior(?:es)?"),
+          (r"worse|peor(?:es)?", r"better|mejor(?:es)?"),
+          (r"slower|mas\s+lent[oa]s?", r"faster|quicker|mas\s+rapid[oa]s?"),
+          (r"cheaper|mas\s+barat[oa]s?", r"(?:more\s+)?expensive|costlier|mas\s+car[oa]s?"))
+_THAN = r"(?!\w)[^.;:]{0,40}?(?<!\w)(?:than|que|al?|del?)(?!\w)"
+_AGAINST = re.compile(r"(?:compared\s+(?:with|to)|relative\s+to|against|versus|vs\.?|unlike|frente\s+al?|"
+                      r"comparad[oa]s?\s+con|respecto\s+al?)\s+(?:the\s+|el\s+|la\s+|los\s+|las\s+)?$")
+
+
+def compared(text, names):
+    """{(name, name, scale): {«less», «more»}}: how each pair of names is compared, always
+    told from the first in the alphabet."""
+    out = {}
+    for sentence in _SENTENCES.split(text):
+        for part in re.split(r"[;:]\s|,?\s(?:whereas|while|mientras)\s", norm(sentence)):
+            at = sorted((m.start(), n) for n in names for m in pattern(n).finditer(part))
+            for row, (less, more) in enumerate(SCALES):
+                for m in re.finditer(rf"(?<!\w)(?:(?P<less>{less})|(?P<more>{more}))(?!\w)", part):
+                    before = [(i, n) for i, n in at if i < m.start()]
+                    after = [n for i, n in at if i > m.start()]
+                    ref = [n for i, n in before if _AGAINST.search(part[:i])]
+                    if ref:  # «compared with MILP, DDQN had a lower cost»
+                        who = [n for _, n in before if n != ref[-1]] or after
+                        pair = (who[0], ref[-1]) if who else None
+                    elif before and after and re.match(_THAN, part[m.end():]):
+                        pair = (before[-1][1], after[0])
+                    else:
+                        pair = None
+                    if not pair or pair[0] == pair[1]:
+                        continue
+                    side = m.lastgroup if pair[0] < pair[1] else {"less": "more", "more": "less"}[m.lastgroup]
+                    out.setdefault((*sorted(pair), row), set()).add(side)
+    return out
+
+
+def comparison_changes(original, variant, terms=()):
     """What may have flipped a comparison: an active «outperform» that came back passive
     («controllers are out-performed by rule based scheduling», in a real try that passed
     every other check) or the other way round, and «superior» that became «inferior». The
@@ -97,6 +135,12 @@ def comparison_changes(original, variant):
         out.append("active «%s» came back passive («… by»)" % COMPARE_ACTIVE.search(o).group(0))
     elif pv < po and av > ao:
         out.append("passive «… by» came back active")
+    names = {norm(t) for t in terms if t} | {norm(a) for a in re.findall(r"\b[A-Z][A-Z0-9]{1,}\b", original)}
+    a, b = compared(original, names), compared(variant, names)
+    for x, y, row in a:
+        if len(a[x, y, row]) == len(b.get((x, y, row), ())) == 1 and a[x, y, row] != b[x, y, row]:
+            show = lambda n: next((w for w in re.findall(r"[\w-]+", original) if norm(w) == n), n)  # noqa: E731
+            out.append(f"«{show(x)}» and «{show(y)}» are compared the other way round")
     has = lambda stem, t: re.search(r"(?<!\w)" + stem, t) is not None  # noqa: E731
     for a, b in OPPOSITES:
         for x, y in ((a, b), (b, a)):
@@ -524,7 +568,8 @@ _FIGURE = r"\d+(?:[.,]\d+)*"
 _UPPER = (r"no\s+(?:more|greater|higher|larger)\s+than|not\s+(?:more|greater|higher|larger)\s+than|"
           r"(?:do|does|did|will|would|can|could|should|must)\s+not\s+exceed|not\s+exceed(?:ing)?|"
           r"less\s+than|fewer\s+than|as\s+(?:many|much)\s+as|lower\s+than|smaller\s+than|below|at\s+most|up\s+to|within|"
-          r"a\s+maximum\s+of|maximum\s+of|(?<!al\s)menos\s+del?|menor\s+(?:que|al?)|inferior\s+al?|como\s+maximo|"
+          r"(?:(?:below|under|within)\s+)?(?:an?\s+|the\s+|its\s+)?(?:[a-z-]+\s+)?(?:maximum|limit|cap|ceiling)\s+of|"
+          r"(?:por\s+debajo\s+del\s+)?(?:limite|tope)\s+de|(?<!al\s)menos\s+del?|menor\s+(?:que|al?)|inferior\s+al?|como\s+maximo|"
           r"no\s+mas\s+del?|por\s+debajo\s+del?|un\s+maximo\s+del?|(?<!\d\s)hasta")
 _LOWER = (r"no\s+(?:less|fewer|lower|smaller)\s+than|not\s+(?:less|fewer|lower|smaller)\s+than|"
           r"more\s+than|greater\s+than|higher\s+than|larger\s+than|above|beyond|at\s+least|"
@@ -538,6 +583,8 @@ BOUND_BEFORE = re.compile(
     r"(?<!\w)(?:(?P<upper>" + _UPPER + r")|(?P<lower>" + _LOWER + r")|(?P<loose>over|under))"
     r"\s+(?:(?:a|an|the|about|around|roughly|approximately|un|una|unos|unas|el|la|los|las)\s+)?"
     r"(?P<sign>[" + re.escape(CURRENCY) + r"]\s?)?(?P<fig>" + _FIGURE + r")(?P<pct>\s?%)?")
+BOUND_SIGN = re.compile(r"(?:(?P<upper>[<≤]=?)|(?P<lower>[>≥]=?))\s*(?P<sign>[" + re.escape(CURRENCY)
+                        + r"]\s?)?(?P<fig>" + _FIGURE + r")")  # «p < 0.001» -> «p = 0.001»
 BOUND_AFTER = re.compile(
     r"(?P<fig>" + _FIGURE + r")\s?%?\s+(?:[a-z-]+\s+){0,2}?(?:(?P<upper>or\s+(?:less|fewer|lower|below)|"
     r"at\s+most|o\s+menos|como\s+maximo)|(?P<lower>or\s+(?:more|higher|greater|above)|"
@@ -560,7 +607,7 @@ def bounds(text, loose=False):
         key = (figure_key(m.group("fig")), side)
         found[key] += 1
         spelled.setdefault(key, " ".join(m.group(0).split()))
-    for m in BOUND_AFTER.finditer(low):
+    for m in [*BOUND_AFTER.finditer(low), *BOUND_SIGN.finditer(low)]:
         key = (figure_key(m.group("fig")), "upper" if m.group("upper") else "lower")
         found[key] += 1
         spelled.setdefault(key, " ".join(m.group(0).split()))
@@ -575,6 +622,12 @@ def bounds_flipped(original, variant):
     other = {"upper": "lower", "lower": "upper"}
     return [f"«{spelled_o[k]}» became «{spelled_v[(k[0], other[k[1]])]}»" for k in want
             if not have[k] and have[(k[0], other[k[1]])] and not want[(k[0], other[k[1]])]]
+
+
+def limits_lost(original, variant):
+    """The changes of bound_changes that take a limit away: a new one («20 machines» -> «up to
+    20») is to be read, and no reason to refuse a try."""
+    return [x for x in bound_changes(original, variant) if not x.endswith("did not set")]
 
 
 def bound_changes(original, variant):
@@ -689,6 +742,238 @@ VARIANTS = (("coste", "costo"), ("costes", "costos"), ("ordenador", "computadora
             ("ordenador", "computador"), ("ordenadores", "computadoras"),
             ("ordenadores", "computadores"), ("vídeo", "video"), ("vídeos", "videos"),
             ("diésel", "diesel"), ("período", "periodo"), ("períodos", "periodos"))
+PLUS_MINUS = re.compile(r"(?:±|\+\s?/?\s?[-−–])\s*$")
+SPREAD = re.compile(r"plus\s+or\s+minus|mas\s+o\s+menos|standard\s+(?:deviation|error)|desviacion|error\s+estandar"
+                    r"|(?<!\w)(?:sd|se|sem|std)(?!\w)")
+
+
+def spread_lost(original, variant):
+    """Figures of the original that lost their ± («3,768 ± 212» -> «3,768 (212)»): the reader
+    no longer knows what 212 is. Not one that is called a standard deviation or error."""
+    def spreads(text):
+        return {key: written for key, written, start, _ in figure_spans(text)
+                if PLUS_MINUS.search(text[max(0, start - 6):start])}
+    want, have, there = spreads(original), spreads(variant), figures(variant)[0]
+    if SPREAD.search(norm(variant)) and not SPREAD.search(norm(original)):
+        return []
+    return [f"± {written}" for key, written in want.items() if key not in have and there[key]]
+
+
+# What a figure of a results section says besides its value: its unit, whether it is a rise or
+# a fall, and whose it is. «2 ms» -> «2 s», «reduced the cost by 4.2%» -> «increased …» and
+# «$3,768 for DDQN and $4,021 for MILP» with the two amounts swapped kept every figure, so
+# they passed every check.
+UNITS = {}
+for _names in ("ms millisecond milliseconds milisegundo milisegundos", "us µs microsecond microseconds",
+               "s sec secs second seconds segundo segundos", "min mins minute minutes minuto minutos",
+               "h hr hrs hour hours hora horas", "day days dia dias", "week weeks semana semanas",
+               "month months mes meses", "year years yr yrs ano anos", "w watt watts vatios",
+               "kw kilowatt kilowatts kilovatios", "mw megawatt megawatts megavatios", "gw", "wh", "kwh",
+               "mwh", "gwh", "twh", "v volt volts voltios", "kv", "hz", "khz", "mhz", "ghz", "kb", "mb", "gb", "tb",
+               "mg", "g gram grams gramo gramos", "kg", "t ton tons tonne tonnes tonelada toneladas",
+               "mm", "cm", "m meter meters metre metres metro metros", "km", "ml", "l liter liters litro litros",
+               "million millions millon millones", "billion billions", "trillion trillions"):
+    UNITS.update({_n: _names.split()[0] for _n in _names.split()})
+_UNIT = re.compile(r"[\s\u00a0\u202f-]?(" + "|".join(sorted(map(re.escape, UNITS), key=len, reverse=True)) + r")(?!\w)")
+
+
+def figure_units(text):
+    """{value: the units it is written with} («9.5 hours» and «9.5 h» are one unit)."""
+    out = {}
+    for key, _, start, end in figure_spans(text):
+        m = _UNIT.match(norm(text[end:end + 16]))
+        if m and not (len(m.group(1)) < 3 and text[:start].rstrip()[-1:] in CURRENCY):  # «$5 m»: millions
+            out.setdefault(key, {})[UNITS[m.group(1)]] = text[end + m.start(1):end + m.end(1)]
+    return out
+
+
+def unit_changes(original, variant):
+    """Figures that came back with another unit («2 ms» -> «2 s», «$150 billion» -> «$150
+    million»). A figure without a known unit in either version is not one."""
+    a, b = figure_units(original), figure_units(variant)
+    _, spelled = figures(original)
+    return [f"«{spelled[k]} {next(iter(a[k].values()))}» became «{spelled[k]} {next(iter(b[k].values()))}»"
+            for k in a if k in b and not set(a[k]) & set(b[k])]
+
+
+# «5% more efficient» is no rise, «5% more energy» is
+_PLAIN = r"(?!\s+[^\W\d_]+(?:ent|ant|ive|al|ful|able|ible|ly|ous|nte|iv[oa]s?|bles?)(?!\w))"
+_UP = (r"increas\w*|ris(?:e|es|en|ing)|rose|gr(?:ow|ows|ew|own|owing|owth)|higher|more" + _PLAIN + r"|greater|larger|"
+       r"climb\w*|aument\w*|increment\w*|crec\w+|sub(?:e|en|io|ieron|ido|ida)|mayor(?:es)?|mas" + _PLAIN + r"|superior(?:es)?")
+_DOWN = (r"decreas\w*|redu[cj]\w+|f(?:all|alls|ell|allen|alling)|drop\w*|lower\w*|less" + _PLAIN + r"|fewer|smaller|declin\w*|"
+         r"shr[iau]nk\w*|cuts?|cutting|disminu\w+|baja(?:n|ron|da|das)?|cae|caen|cayo|cayeron|caidas?|"
+         r"menor(?:es)?|menos" + _PLAIN + r"|inferior(?:es)?|descen\w+")
+_DIRECTION = re.compile(rf"(?<!\w)(?:(?P<up>{_UP})|(?P<down>{_DOWN}))(?!\w)")
+_CLAUSE = re.compile(r"[;:]\s|[.!?]\s|,?\s(?:whereas|while|but|although|mientras|pero|aunque)\s")
+
+
+def figure_directions(text):
+    """{value: {«up» or «down»: the word}}: the word of its clause that makes the figure a
+    rise or a fall, when each is the nearest to the other («63% less … and 18% more»). «less
+    than 0.5%» is a limit, not a fall; a negated word («did not increase»), a clock time and
+    a year are left out."""
+    low = norm(text)
+    if len(low) != len(text):  # a ligature or a composed letter: positions would not match
+        text = low
+    masked = low
+    for m in BOUND_BEFORE.finditer(low):
+        masked = masked[:m.start()] + " " * (m.start("fig") - m.start()) + masked[m.start("fig"):]
+    for m in BOUND_AFTER.finditer(low):  # «un 12 % o más»
+        masked = masked[:m.end("fig")] + " " * (m.end() - m.end("fig")) + masked[m.end():]
+    cuts = [0] + [m.end() for m in _CLAUSE.finditer(masked)] + [len(masked)]
+    spans = [(key, start, end) for key, _, start, end in figure_spans(text)
+             if not re.match(r":\d", text[end:end + 2]) and not re.search(r"\d:$", text[:start])
+             and not re.fullmatch(r"(?:19|20)\d\d", key)]
+    gap = lambda m, start, end: m.start() - end if m.start() >= end else start - m.end()  # noqa: E731
+    out = {}
+    for a, b in zip(cuts, cuts[1:]):
+        here = [s for s in spans if a <= s[1] < b]
+        words = [m for m in _DIRECTION.finditer(masked, a, b)
+                 if not re.search(rf"(?<!\w)(?:{NEGATIONS})\s+(?:\w+\s+)?$",
+                                  masked[max(a, m.start() - 30):m.start()])]
+        for key, start, end in here:
+            m = min(words, key=lambda w: gap(w, start, end), default=None)
+            if m and gap(m, start, end) <= 60 and all(
+                    gap(m, start, end) <= gap(m, s, e) for _, s, e in here):
+                out.setdefault(key, {}).setdefault(m.lastgroup, m.group(0))
+    return out
+
+
+def direction_changes(original, variant):
+    """Figures that were a fall and came back as a rise, or the other way round."""
+    a, b = figure_directions(original), figure_directions(variant)
+    _, spelled = figures(original)
+    return [f"{spelled[k]}: «{next(iter(a[k].values()))}» became «{next(iter(b[k].values()))}»"
+            for k in a if k in b and len(a[k]) == len(b[k]) == 1 and set(a[k]) != set(b[k])]
+
+
+_SIGNIFICANT = re.compile(
+    r"(?<!\w)(?P<no>(?:not|non|no|nor|never|without|sin|ni|neither|nunca|cannot|didn't|wasn't|isn't)"
+    r"(?:\s+|-)(?:[\w-]+\s+){0,3}?|in)?significa(?:nt|nce|tiv|cion\s+estad)\w*")
+_P_VALUE = re.compile(r"(?<![<>=≤≥])\s*[<>=≤≥]\s*(0?[.,]\d+)")
+
+
+def significance_changes(original, variant):
+    """p-values that came back on the other side of «significant»: «smaller but still
+    significant (p = 0.012)» -> «not significant but still smaller (p = 0.012)», in a real
+    try that every check passed. Without a p-value, as many findings turned one way as were
+    lost the other."""
+    def read(text):
+        sides, count = {}, collections.Counter()
+        for s in _SENTENCES.split(text):
+            for part in re.split(r"[;:]\s|,?\s(?:whereas|while|mientras|although|aunque)\s", norm(s)):
+                said = [(m.start(), "not significant" if m.group("no") else "significant")
+                        for m in _SIGNIFICANT.finditer(part)]
+                count.update(side for _, side in said)
+                for m in _P_VALUE.finditer(part):
+                    if said:
+                        sides.setdefault(m.group(1).lstrip("0").replace(",", "."), set()).add(
+                            min(said, key=lambda x: abs(x[0] - m.start()))[1])
+        return sides, count
+    (a, ca), (b, cb) = read(original), read(variant)
+    out = [f"p {k if k[0] != '.' else '0' + k}: «{next(iter(a[k]))}» became «{next(iter(b[k]))}»"
+           for k in a if k in b and len(a[k]) == len(b[k]) == 1 and a[k] != b[k]]
+    yes, no = cb["significant"] - ca["significant"], cb["not significant"] - ca["not significant"]
+    if not out and not a and yes * no < 0:
+        out.append("«not significant» became «significant»" if yes > 0 else
+                   "«significant» became «not significant»")
+    return out
+
+
+def result_changes(original, variant, terms=()):
+    """What a reader would call another result, with every figure in place: another unit, a
+    fall that is a rise, a finding that is significant or not, two values that changed
+    places. No try that does it is used."""
+    return (unit_changes(original, variant) + direction_changes(original, variant)
+            + significance_changes(original, variant)
+            + [x for x in order_changes(original, variant, terms) if x.endswith("they changed places")])
+
+
+_SENTENCES = re.compile(r"(?<=[.!?])\s+(?=[A-ZÁÉÍÓÚÑ¿¡(\[«\"“])")
+
+
+def _kinds(sentence):
+    """[(value, kind, position)] of the figures that appear once in the sentence; the kind is
+    «$», «%», a unit or a bare number: only figures of one kind can change places."""
+    spans = figure_spans(sentence)
+    units, seen = figure_units(sentence), collections.Counter(k for k, _, _, _ in spans)
+    out = []
+    for key, _, start, end in spans:
+        if seen[key] == 1:
+            before, after = sentence[:start].rstrip()[-1:], sentence[end:end + 2].strip()[:1]
+            kind = before if before in CURRENCY and before else "%" if after == "%" else \
+                next(iter(units.get(key, {})), "")
+            out.append((key, kind, start))
+    return out
+
+
+# The word before a figure that says which of the two it is: «from 1,150 to 1,145» and «to
+# 1,145 from 1,150» are one change, «from 1,145 to 1,150» another.
+_ROLES = (("from", r"from|desde|del?"), ("to", r"to|hasta|al?"),
+          ("than", r"with|against|versus|vs\.?|than|instead\s+of|rather\s+than|frente\s+al?|que|en\s+lugar\s+de"))
+
+
+def _role(low, at):
+    before = low[:at].rstrip("$€£¥ \u00a0")
+    return next((name for name, rx in _ROLES if re.search(rf"(?<!\w)(?:{rx})(?:\s+(?:the|an?|los|las|un))?$",
+                                                         before)), None)
+
+
+def _around(low, at, other):
+    """The beginnings of the content words within 45 characters of a figure, up to the other."""
+    a, b = max(0, at - 45), at + 55
+    a, b = (max(a, other), b) if other < at else (a, min(b, other))
+    return {w[:5] for w in re.findall(r"[^\W\d_]{5,}", low[a:b])}
+
+
+def order_changes(original, variant, terms=()):
+    """Pairs of figures of one kind whose values changed places: «$3,768 for DDQN and $4,021
+    for MILP» -> «$4,021 for DDQN and $3,768 for MILP», «from 1,150 to 1,145» -> «from 1,145
+    to 1,150». The order alone proves nothing (a sentence may be turned round whole): what
+    tells is «from» and «to», the two names nearest to them, or the words around them, found
+    beside the other figure. `terms` are the names: concepts and acronyms."""
+    names = {norm(t) for t in terms} | {norm(a) for a in re.findall(r"\b[A-Z][A-Z0-9]{1,}\b", original)}
+    names.discard("")
+    after = [(norm(t), {v: (k, at) for v, k, at in _kinds(t)}) for t in _SENTENCES.split(variant)]
+    _, spelled = figures(original)
+    out = []
+
+    def places(low):
+        hits = {t: [m.start() for m in pattern(t).finditer(low)] for t in names}
+        return {t: at[0] for t, at in hits.items() if len(at) == 1}
+    for s in _SENTENCES.split(original):
+        low, kinds = norm(s), _kinds(s)
+        for kind in dict.fromkeys(k for _, k, _ in kinds):
+            same = [(v, at) for v, k, at in kinds if k == kind]
+            for (x, ox), (y, oy) in zip(same, same[1:]):
+                hit = next(((t, f) for t, f in after if x in f and y in f), None)
+                if not hit:
+                    continue
+                t, f = hit
+                vx, vy = f[x][1], f[y][1]
+                label = f"«{spelled[x]}» and «{spelled[y]}»: "
+                was, now = (_role(low, ox), _role(low, oy)), (_role(t, vx), _role(t, vy))
+                if any(r and r == n for r, n in zip(was, now)):
+                    continue  # «from» is still the one it was
+                if any(r and r == n for r, n in zip(was, now[::-1])) and was[0] != was[1]:
+                    out.append(label + "they changed places")
+                    continue
+                a, b = places(low), places(t)
+                pairs = [(abs(a[p] - ox) + abs(a[q] - oy), p, q) for p in a for q in a
+                         if p in b and q in b and a[p] < a[q] and b[p] != b[q]]
+                if pairs:
+                    _, p, q = min(pairs)
+                    if (vx > vy) != (b[p] > b[q]):
+                        out.append(label + ("they changed places" if vx > vy else "the names around them did"))
+                    continue
+                wx, wy = _around(low, ox, oy), _around(low, oy, ox)
+                wx, wy = wx - wy, wy - wx
+                nx, ny = _around(t, vx, vy), _around(t, vy, vx)
+                if vx > vy and len(wx & ny - nx) + len(wy & nx - ny) > len(wx & nx) + len(wy & ny):
+                    out.append(label + "they changed places")
+    return list(dict.fromkeys(out))
+
+
 SPELLING = ((r"isation", "ization"), (r"ise", "ize"), (r"ised", "ized"), (r"ises", "izes"),
             (r"ising", "izing"), (r"yse", "yze"), (r"ysed", "yzed"), (r"our", "or"),
             (r"tre", "ter"), (r"lling", "ling"), (r"lled", "led"), (r"ogue", "og"))
@@ -935,13 +1220,9 @@ def main():
                   + (f" hedges dropped {', '.join(f'«{x}»' for x in hedges)}" if hedges else "")
                   + (";" if hedges and boosters else "")
                   + (f" added {', '.join(f'«{x}»' for x in boosters)}" if boosters else ""))
-    def flips_by_paragraph(a, b):
-        pa = [x for x in re.split(r"\n[ \t]*\n", a.strip()) if x.strip()]
-        pb = [x for x in re.split(r"\n[ \t]*\n", b.strip()) if x.strip()]
-        if len(pa) != len(pb):
-            return comparison_changes(a, b)
-        return [c for x, y in zip(pa, pb) for c in comparison_changes(x, y)]
-    flips = [(f, flips_by_paragraph(texts[args.original], texts[f])) for f in args.variants]
+    names = [v for _, vs in concepts for v in vs]
+    flips = [(f, [c for x, y in side_by_side(texts[args.original], texts[f])
+                  for c in comparison_changes(x, y, names)]) for f in args.variants]
     flips = [(f, c) for f, c in flips if c]
     if flips:
         print("\nCOMPARISONS that may have flipped (who outperforms whom? review.py shows where):")
@@ -954,6 +1235,16 @@ def main():
         print("\nLIMITS on figures that changed (a bound that became a value is another result; "
               "read each):")
         for f, changes in limits:
+            print(f"  {short_name(f, 30)}: " + "; ".join(changes))
+    results = [(f, [c for x, y in side_by_side(texts[args.original], texts[f])
+                    for c in unit_changes(x, y) + direction_changes(x, y) + significance_changes(x, y)
+                    + order_changes(x, y, names)])
+               for f in args.variants]
+    results = [(f, c) for f, c in results if c]
+    if results:
+        print("\nRESULTS that may have changed, with every figure in place (another unit, a rise for "
+              "a fall, values that changed places; read each):")
+        for f, changes in results:
             print(f"  {short_name(f, 30)}: " + "; ".join(changes))
     if warnings:
         print("\nNEGATIONS from the original that no longer appear the same (review by hand):")
@@ -1003,7 +1294,7 @@ def main():
     for f in args.variants:
         lost = numbers_lost(texts[args.original], texts[f])
         lost += [x + " (its sign)" for x in currency_lost(texts[args.original], texts[f])
-                 + percent_lost(texts[args.original], texts[f])]
+                 + percent_lost(texts[args.original], texts[f]) + spread_lost(texts[args.original], texts[f])]
         added = numbers_added(texts[args.original], texts[f])
         if lost or added:
             changed.append((f, lost, added))

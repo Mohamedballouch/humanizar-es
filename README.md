@@ -291,6 +291,13 @@ process that loads the model again. On 4 CPU cores a try's overhead fell from 6.
 a paragraph is fast, the share should be larger (not measured). If `llama-server` is missing
 or stops, the tries run llama-completion as before.
 
+**Several tries at once.** `export HUMANIZE_SERVER=4` writes four tries of a paragraph
+together and keeps the most faithful of those that pass (fewest flags of the review sheet,
+then fewest AI tells). Four at once came out twice as fast as one by one on 4 CPU cores (18.2
+against 9.0 tokens a second), so a paragraph that passes at the first try takes longer and one
+that needs three or more takes less. It needs about 2 GB more memory than one at a
+time: not for a computer with 8 GB.
+
 ---
 
 ## Use it by hand
@@ -334,7 +341,8 @@ python3 scripts/rewrite.py my-text.txt -o rewritten.txt --concepts concepts.txt 
 `review.py` puts each sentence of the original beside the rewrite's and flags where meaning
 most often changes: a figure, a negation, a claim made firmer, a comparison that may have
 flipped («outperform» -> «outperformed by»), a limit on a figure that is gone («less than
-0.5%» -> «0.5%»), a dropped or added sentence. Read every pair. The model drops currency
+0.5%» -> «0.5%»), the same figures with another result (a unit, a rise for a fall, two values
+that changed places), a dropped or added sentence. Read every pair. The model drops currency
 signs as it drops `%`; `rewrite.py` puts both back («$150 billion»), and writes figures and
 spelling as the original does («18,4 %», not «18.4%»; «coste», not «costo»). `check.py`
 also names the Spanish words that lost their accent.
@@ -493,7 +501,7 @@ No. It changes who wrote the sentences and their rhythm, not the spelling.
 Three of four essays reached 0% in Grammarly, and the latest one passes Grammarly, GPTZero
 and ZeroGPT at once. The pieces that can be deterministic are (the joining is seeded;
 ZeroGPT gives the same score for the same text), output that copies the original is
-refused, and 221 tests run on every change on Ubuntu, macOS and Windows. Detectors drift
+refused, and 234 tests run on every change on Ubuntu, macOS and Windows. Detectors drift
 over time, which is why every session carries controls.
 
 **Does the selection step send my text anywhere?**
@@ -549,7 +557,7 @@ humanizar-es/
 │   └── join.py              stage 3: rebuild the rhythm of each paragraph
 ├── examples/                worked examples in Spanish and English
 ├── references/              every measurement, and how to measure
-└── tests/                   221 tests on Ubuntu, macOS and Windows (no network, no model)
+└── tests/                   234 tests on Ubuntu, macOS and Windows (no network, no model)
 ```
 
 The old script names (`hip.py`, `unir.py`, `verificar_fidelidad.py`, `instalar_hip.py`)
