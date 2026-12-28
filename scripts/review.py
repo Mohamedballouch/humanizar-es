@@ -19,6 +19,8 @@ one split in two, one dropped, one added) and flags each pair:
   LIMIT      a limit on a figure gone or new («less than 0.5%» -> «0.5%»)
   RESULT     every figure there and another result: another unit («2 ms» -> «2 s»), a rise
              for a fall, a finding significant or not, two values that changed places
+  METHOD     an «only», an «unless» or an «every N» gone, «before» for «after», another month,
+             a word for its opposite, the steps in another order
   CONCEPT    a concept of concepts.txt missing from the rewritten paragraph
   DROPPED    an original sentence, or most of one, with no counterpart
   ADDED      a new sentence, or most of one, the original does not support
@@ -163,6 +165,9 @@ def flags_for(old, new, para):
                + check.significance_changes(a, b) + check.order_changes(a, b, para["names"]) if x in para["results"]]
     if results:
         out.append("RESULT " + "; ".join(results))
+    methods = [x for x in check.method_changes(a, b) if x in para["methods"]]
+    if methods:
+        out.append("METHOD " + "; ".join(methods))
     missing = [c for c in para["concepts"]
                if any(check.pattern(v).search(check.norm(a)) for v in para["variants"][c])]
     if missing:
@@ -239,12 +244,21 @@ def main():
                 + check.spread_lost(ta, tb), "limits": check.bound_changes(ta, tb),
                 "neg_added": sorted(set(neg_added)), "neg_lost": sorted(set(neg_lost)),
                 "concepts": sorted(rewrite.concepts_in(ta, concepts) - rewrite.concepts_in(tb, concepts)),
-                "names": names, "results": check.unit_changes(ta, tb) + check.direction_changes(ta, tb)
+                "names": names, "methods": check.method_changes(ta, tb), "results": check.unit_changes(ta, tb) + check.direction_changes(ta, tb)
                 + check.significance_changes(ta, tb) + check.order_changes(ta, tb, names), "variants": variants}
         lines += [f"## Paragraph {i}", ""]
         if ta == tb:
             lines += ["Unchanged: the original as it was (rewrite it, or it reads as AI).", ""]
-        for k, (old, new) in enumerate(align(sentences(ta), sentences(tb)), 1):
+        pairs = align(sentences(ta), sentences(tb))
+        said = " ".join(f for old, new in pairs for f in flags_for(old, new, para))
+        whole = [f"{kind} {x}" for kind, key in (("RESULT", "results"), ("LIMIT", "limits"), ("METHOD", "methods"))
+                 for x in para[key] if x not in said]
+        if whole:  # seen only across its sentences, like the order of the steps
+            flagged += 1
+            for f in whole:
+                counts[f.split()[0]] = counts.get(f.split()[0], 0) + 1
+            lines += ["**FLAG for the whole paragraph:** " + " | ".join(whole), ""]
+        for k, (old, new) in enumerate(pairs, 1):
             total += 1
             fl = flags_for(old, new, para)
             flagged += bool(fl)

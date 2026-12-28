@@ -359,6 +359,58 @@ and 26 tries, against 273 s and 13 tries one at a time, both with other work on 
 right but for two softenings no check sees: «when the tariff rises from $0.09 to $0.24» -> «is
 between», and battery «cycles» -> «times the battery was charged or discharged».
 
+## 2l. Open detectors as a proxy (December 28): most see nothing in a paper's prose
+
+Commercial detectors cannot be run from a script, so five open ones were tried on 14 English
+paragraphs of 2h to 2k (an AI original, its rewrite, and the rewrite joined) with 24 abstracts of
+2008 to 2016 in the same field as human controls. First, whether each tells the AI originals from
+the human abstracts at all (AUC: 0.5 is a coin):
+
+| Detector | AUC | Use here |
+|---|---|---|
+| openai-community/roberta-large-openai-detector (2019) | 0.50 | none |
+| Fast-DetectGPT with Qwen3-0.6B-Base | 0.47 | none |
+| Hello-SimpleAI/chatgpt-detector-roberta (2023) | 0.57 | none |
+| TrustSafeAI/RADAR-Vicuna-7B (2023) | 0.68 | none |
+| desklib/ai-text-detector-v1.01 | 0.81 | some; it flags 5 of the 24 human abstracts |
+
+Mean AI score by the last one: human 26%, AI originals 57%, rewritten 56%, joined with `--pauses
+2` 41%, joined whole 35%. In pairs: the rewrite alone changes nothing (-1 point, 95% interval -11
+to +12), joining lowers it (-15, -22 to -9), and 5.10.0's rule of the «;» before «While…» and «In
+this paper, …», never measured before, costs little if anything (+2, 0 to +4; it changed 3 of the
+14 paragraphs). It is one detector, with 14 paragraphs of texts written for these tests: it says
+nothing about Grammarly, GPTZero or Turnitin, and human abstracts score 26% on it.
+
+## 2m. A methods section (December 28): conditions, order and frequency
+
+Four paragraphs in Markdown, 342 words, 25 figures, four tries at once. Same model and machine.
+
+| Step | What happened |
+|---|---|
+| Rewrite (5.13.0) | 4 of 4 rewritten. **«only the MILP benchmark respects the limit on the number of cycles» came back as «the MILP benchmark takes the limit … into account»**, and «updated the buffers …, unless a machine had failed, in which case the action was ignored» as «updated the buffer …. If the machine had failed the action was ignored». No check saw either. The six tries of the last paragraph were all refused for a limit that was there: «less than $\$$0.10» for «below $0.10» |
+| Twelve errors made by hand (a condition inverted, «only» dropped, «before» for «after», «every 1,000 steps» for «after 1,000 steps», another month, the steps in another order…) | 5.13.0's checks saw 4; 5.14.0's see all 12 |
+| 5.14.0's method checks on 44 paragraphs rewritten before | None flagged. On this section they name the two changes above |
+
+The last paragraph again with 5.14.0: accepted in the first four tries (25 s), the prices plain and
+«only the MILP benchmark enforces the limit on the number of cycles per day» kept.
+
+## 2n. Joins that change what is said (December 28)
+
+Read once joined, the methods section said «We compared the proposed method with two baselines
+and the rule-based controller charges the battery…», which reads at first as three things
+compared, and «… had ReLU activations and the Adam optimizer, with a learning rate …»; the
+abstract of 2h had «… as a Markov Decision Process (MDP) model and a case study …». A comma before
+«and» cures it, and has a price on the one open detector of 2l that sees anything here (18
+paragraphs, 2h to 2m, the same joins with and without it):
+
+| The comma | Paragraphs it changes | Mean AI score |
+|---|---|---|
+| none (5.13.0) | | 37% |
+| before every new subject | 14 of 18 | 42% (+4.7 points, 95% interval +1.3 to +8.4) |
+| only where the first sentence ends in something the noun can hang from | 5 of 18, all five misreadings | 37% (+0.2, -0.4 to +0.8) |
+
+5.14.0 does the last.
+
 ## 3. Why a base model
 
 Xu et al. (2026), *Base Models Look Human To AI Detectors*

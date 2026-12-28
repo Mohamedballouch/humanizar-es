@@ -122,6 +122,14 @@ Step 4a is not measured. It becomes the skill's default only if this test shows 
 `00-clean` on its own also tells you something: if it already passes a detector, the slop was
 what the detector saw; if it fails and arm B passes, the base model did the work.
 
+## Open detectors you can run yourself
+
+They look like a way to measure without limits, and in a paper's prose most of them see nothing:
+of five tried on this repo's texts, four could not tell AI originals from abstracts written
+before 2017 (evidence.md §2l). Before trusting one, score ten texts of your field written by
+people before 2020 next to ten written by AI: if it does not separate those, its score of
+your text means nothing, whichever way it points.
+
 ## Other detectors
 
 They don't agree with each other: a version that passes one may not pass another. If you

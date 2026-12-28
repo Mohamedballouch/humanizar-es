@@ -2,7 +2,7 @@
 name: humanize-research
 description: Rewrites AI-generated text and research papers (English or Spanish) so AI detectors read it as human, saying exactly the same thing: every figure, citation and quotation kept. A local base model without chat training (Qwen3-4B-Base + HIP, llama.cpp) rewrites each paragraph; scripts guard fidelity (concepts, figures, quotes, references, links, LaTeX placeholders), rebuild the rhythm (join.py --pauses 2), flag AI tells (tells.py) and select candidates for what a detector still flags. Measured at 0% in Grammarly, 0% in ZeroGPT and 0% AI in GPTZero on a test essay. Takes text, Markdown, LaTeX papers, Word theses and reports (.docx) and PDF (convert.py). Use when asked to "humanize" text or a paper, "make it not detectable as AI", "pass Grammarly/GPTZero/Turnitin", "remove AI tells", or in Spanish "humaniza este texto", "que no lo detecte el detector de IA".
 metadata:
-  version: "5.13.0"
+  version: "5.14.0"
   languages: en, es
   evidence: references/evidence.md
 ---
@@ -313,7 +313,10 @@ figure lost or added (or its currency sign lost), a negation added («made after
 after it, «cannot react» -> «cannot respond»), a limit on a figure gone or new («decreases
 by less than 0.5%» -> «only a 0.5% reduction», in a real run), **another result with the
 same figures** (RESULT: a unit, a rise for a fall, significant or not, two values or the names
-around them that changed places; «p < 0.001» -> «p = 0.001» is a LIMIT),
+around them that changed places; «p < 0.001» -> «p = 0.001» is a LIMIT), **another
+procedure** (METHOD: an «only» or an «unless» gone, «before» for «after», «every 1,000 steps»
+that is once, another month, the steps in another order; a real run dropped the «only» of
+«only the MILP benchmark respects the limit»),
 a claim made firmer (a hedge like «may» dropped, «significant» or «demonstrates» added), a
 concept or an acronym's definition missing, a sentence dropped or added, a pair with
 little in common, a pair copied word for word. On four real runs of a journal abstract it
@@ -382,7 +385,9 @@ alone gave a 300-word abstract a 150-word sentence (not measured against detecto
 uneven length, cutting first where a sentence already opens with «Sin embargo», «Por
 ejemplo», «Segundo»… and joining the rest with «y» or «;» (always «;» before a sentence
 that opens with a subordinate clause or an introductory phrase: «While…», «Aunque…», «In
-this paper, …»). Then you may swap the «y» or «;»
+this paper, …», and a comma before the «and» where the join could be misread: «… with two
+baselines, and the rule-based controller charges…»). **Read the joined text once**: a join can
+say something neither sentence said. Then you may swap the «y» or «;»
 of a join for a logical connector («sin embargo», «por eso», «así», «es decir», «en
 cambio») **only where the relation is plain**, one or two words per swap. Measured on a
 1,990-word essay: **0% and 0% in Grammarly** with 12 such swaps. Every block keeps at least

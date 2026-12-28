@@ -114,6 +114,40 @@ CLAUSE_FIRST = {
 }
 
 
+# «We compared the method with two baselines and the rule-based controller charges…» reads as
+# three things compared, and «… had ReLU activations and the Adam optimizer, with…» as one more
+# activation: before a new subject the «and» takes a comma. After a pronoun nothing can be
+# misread («… and it chose an action»), nor in Spanish where the verb comes first.
+NO_COMMA = {
+    "en": set("it they we he she i you there then this these so here".split()),
+    "es": set("se no lo la los las le les esto ello ellos ellas él ella nosotros yo también así luego "
+              "después entonces ahí allí hay es son está están fue fueron ha han era eran".split()),
+}
+_NOUN_NEXT = re.compile(r"(?:This|These)\s+(?!is|are|was|were|has|have|had|can|may|will|would|could|should|means|"
+                        r"shows?|suggests?|gives?|makes?|leads?|allows?)\w|(?:La|Los|Las)\s+\w")
+
+
+# Endings another noun can hang from: «with two baselines», «as an MDP model», «had ReLU
+# activations», «computed the daily cost». Not «every 1,000 steps» or «for 50 episodes».
+_OPEN_END = {
+    "en": re.compile(r"\b(?:(?:with|as|by|between|has|have|had|us(?:e|es|ed|ing)|includ(?:e|es|ed|ing)|contains?|"
+                     r"compris(?:e|es|ed|ing)|against|like|via|through)(?:\s+[^\s\d,;]+){1,6}"
+                     r"|\w{3,}(?:ed|es|ts|ns)\s+(?:the|an?|its|their|our)(?:\s+[^\s\d,;]+){1,4})$"),
+    "es": re.compile(r"\b(?:con|como|por|entre|mediante|contra|tienen?|tenía|us(?:a|an|ó|ando)|utiliz\w+|incluy\w+|"
+                     r"contien\w+)(?:\s+[^\s\d,;]+){1,6}$"),
+}
+
+
+def could_misread(before, s, lang):
+    """Whether «before and s» reads at first as one more thing of the same list: the sentence
+    opens with a noun of its own, and the one before ends where a noun can be added. The
+    comma goes only there: with one at every new subject an open detector scored the joined
+    text 5 points higher (evidence.md §2n)."""
+    word = core(s.split()[0]).lower()
+    subject = word not in NO_COMMA[lang] or bool(_NOUN_NEXT.match(s))
+    return subject and bool(_OPEN_END[lang].search(before.rstrip(". ")))
+
+
 def opener(s, lang):
     return next((o for o in OPENERS[lang] if s.startswith(o)), None)
 
@@ -305,6 +339,9 @@ def join_with_pauses(paragraph, proper, pauses, rnd, doubtful=None, lang="es"):
                 glue = NEUTRAL[lang][rnd.randrange(len(NEUTRAL[lang]))]
                 if CLAUSE_FIRST[lang].match(s):
                     glue = "; "
+                elif glue != "; " and could_misread(out, s, lang):
+                    # «…, and the Adam optimizer, with a rate of…, was used» still stumbles
+                    glue = "; " if re.match(r"[^,.;]{0,40},", s) else "," + glue
             if opens_with_name(s, w, proper):
                 nxt = s
             else:
