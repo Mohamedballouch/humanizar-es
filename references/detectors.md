@@ -125,10 +125,29 @@ what the detector saw; if it fails and arm B passes, the base model did the work
 ## Open detectors you can run yourself
 
 They look like a way to measure without limits, and in a paper's prose most of them see nothing:
-of five tried on this repo's texts, four could not tell AI originals from abstracts written
-before 2017 (evidence.md §2l). Before trusting one, score ten texts of your field written by
-people before 2020 next to ten written by AI: if it does not separate those, its score of
-your text means nothing, whichever way it points.
+of seven tried on this repo's texts, six could not tell AI originals from abstracts written
+before 2017 (evidence.md §2l and §2p). Two of the six lead a benchmark made of scientific papers
+(SciDet-Bench), where every threshold was first set on human papers; as downloaded, one calls 18
+of our 24 human abstracts AI, and the other calls none of them human.
+
+Before trusting one, score ten texts of your field written by people before 2020 next to ten
+written by AI. If it does not separate those, its score of your text means nothing, whichever
+way it points. If it does, take as your threshold the score that at most one of the ten human texts
+passes, not the 0.5 it comes with.
+
+## If a detector flags text a person wrote
+
+It happens, and there are figures to cite ([literature.md](literature.md) has the references):
+
+- Human manuscripts by non-native authors: 0% to 100% flagged, depending on the detector, and a
+  human editor's corrections move some scores up and others down (Park et al., 2026; 135,389
+  manuscripts).
+- Human abstracts polished lightly by a chat model: 64–80% flagged by Pangram, 38–49% by GPTZero
+  (Karr et al., 2026). Asking a chat model to «just fix the English» is enough.
+- Short texts are the worst case: one detector flags 61% of human texts of 50 words (Shill and
+  Nandi, 2026). Measure whole documents.
+
+A score is not proof of who wrote a text. Drafts, version history and notes are better evidence.
 
 ## Other detectors
 

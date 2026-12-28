@@ -172,6 +172,147 @@ def claim_changes(original, variant):
     return hedges, boosters
 
 
+# How much of something a sentence speaks of, whether counted («some plants») or in time
+# («sometimes»): «some machines» -> «all machines» is another finding with no hedge lost. Judges
+# that compare whole paragraphs let such a change pass more often once the text around it is
+# reworded (Kaliutau 2026, arXiv:2611.37726), and a rewrite rewords all of it. The first that
+# matches wins: «a few» is «some», and so is «not all». «Almost all» is more than «most»: the
+# model wrote «in almost all the weeks» for «in most of the simulated weeks».
+AMOUNTS = (
+    ("nearly all", r"(?:almost|nearly|practically|virtually)\s+(?:all|every\w*|always)|casi\s+(?:tod[oa]s?|siempre)"),
+    ("most", r"(?<!at\s)(?<!the\s)most(?!\s+(?:\w+ly\s+)?(?:"
+             r"accurate|efficient|common|important|effective|likely|recent|relevant|suitable|\w+(?:ive|ant|ent|al|ed|ble|ous|ful|ing))"
+             r"(?!\w))|mostly|majority|usually|generally|"
+             r"mayoria|mayor\s+parte|normalmente|generalmente|por\s+lo\s+general|"
+             r"suel(?:e|en|ia|ian)"),
+    ("some", r"not\s+(?:all|every\w*|always)|(?:a|the|last|past|next|first|these|those)\s+few|some(?=\s+(?!\d))|several|sometimes|occasionally|certain(?=\s+\w+s\b)|"
+             r"no\s+(?:tod[oa]s|siempre)|algun[oa]s|vari[oa]s|unos\s+pocos|unas\s+pocas|a\s+veces|"
+             r"en\s+ocasiones|ciert[oa]s"),
+    ("few", r"(?:very\s+|only\s+a\s+)?few(?!er)|rarely|seldom|hardly\s+ever|scarcely|infrequently|"
+            r"poc[oa]s|rara\s+vez|raramente|casi\s+nunca"),
+    ("many", r"many|often|frequently|regularly|a\s+(?:large|great|high)\s+(?:number|proportion|share)|numerous|much\s+of|"
+             r"much[oa]s|a\s+menudo|con\s+frecuencia|frecuentemente|gran\s+(?:parte|numero|cantidad)|numeros[oa]s"),
+    ("all", r"(?<!at\s)(?<!after\s)(?<!above\s)all(?!\s+(?:but|of\s+(?:which|whom|this|these|them)|the\s+(?:same|more))(?!\w))|every(?!\s+\d)\w*|always|entire(?:ly)?|"
+            r"(?<!sobre\s)(?<!ante\s)(?<!del\s)tod[oa]s?(?!\s+(?:menos|ello))|siempre(?!\s+(?:que|y\s+cuando))|cada(?!\s+(?:\d|vez))"),
+)
+_AMOUNT = re.compile(r"(?<!\w)(?:" + "|".join(f"(?P<{k.split()[0]}>{rx})" for k, rx in AMOUNTS) + r")(?!\w)")
+# «often» for «usually» or «most» for «many» is a nuance; these are not
+_FAR = {frozenset(p) for p in (("all", "most"), ("all", "many"), ("all", "some"), ("all", "few"), ("most", "few"),
+                               ("most", "some"), ("many", "few"), ("some", "few"), ("nearly", "all"),
+                               ("nearly", "most"), ("nearly", "many"), ("nearly", "some"), ("nearly", "few"))}
+# What one must, should or can do.
+DUTIES = (("must", r"must|ha(?:s|ve|d)\s+to|needs?\s+to|required\s+to|shall|obliged\s+to|deb(?:e|en|ia|ian)(?!\s+de\b)|"
+                   r"tienen?\s+que|hay\s+que|es\s+(?:necesario|obligatorio)"),
+          ("should", r"should|ought\s+to|recommended|advisable|deberia[n]?|convien?e|conviene|recomendable"),
+          ("can", r"can|could|may|might|able\s+to|allowed\s+to|puede[n]?|podria[n]?"))
+# «must not» and «may not» both forbid; negation_changes sees to «not»
+_DUTY = re.compile(r"(?<!\w)(?<!no\s)(?:" + "|".join(f"(?P<{k}>{rx})" for k, rx in DUTIES) + r")(?!\w|\s+(?:not|never)\b)")
+# Two things that go together, and one that makes the other: 81% of the news stories overstated
+# a causal claim when the press release did (Sumner et al. 2014, doi:10.1136/bmj.g7015).
+_TOGETHER = re.compile(r"(?<!\w)(?:associat(?:ed|ion|ions)|correlat\w+|linked|related|relationship|coincid\w+|"
+                       r"asoci(?:a|an|ad[oa]s?|acion|aciones)|correlacion\w*|relacion(?:ad[oa]s?|a|an)?|vinculad[oa]s?|"
+                       r"coincid\w+)(?!\w)")
+_CAUSE = re.compile(r"(?<!\w)(?:caus(?:e|es|ed|ing)|(?:leads?|leading|led)\s+to|results?\s+in|resulted\s+in|resulting\s+in|"
+                    r"due\s+to|because\s+of|drives?|drove|driven\s+by|triggers?|triggered|"
+                    r"causa[n]?|causaron|causo|provoca[n]?|provoco|conduce[n]?\s+a|debid[oa]s?\s+a|a\s+causa\s+de|"
+                    r"genera[n]?)(?!\w)")
+# What works against something, and what brings it about. In a real try, battery degradation that
+# «could offset part of the savings» came back as one that «may lead to partial savings»: every
+# word of the concepts file there, and an NLI model saw no contradiction either.
+_WORKS_AGAINST = re.compile(r"(?<!\w)(?:offset(?:s|ting)?|outweigh\w*|cancel\w*|erod\w+|undermin\w+|hinder\w*|hamper\w*|"
+                            r"prevent\w*|imped\w+|counteract\w*|compromis\w+|jeopardi\w+|"
+                            r"contrarrest\w+|compensar?|compensan|anula[n]?|impid\w+|impedir\w*|obstaculi\w+|dificult\w+)(?!\w)")
+_BRINGS = re.compile(r"(?<!\w)(?:(?:leads?|leading|led)\s+to|results?\s+in|resulted\s+in|contribut\w+|enabl\w+|ensur\w+|"
+                     r"provid(?:e|es|ed|ing)|generat(?:e|es|ed|ing)|produc(?:e|es|ed|ing)|bring(?:s|ing)?|allow\w*|"
+                     r"conduc\w+\s+a|contribuy\w+|permit\w+|garanti\w+|proporciona\w*|aporta\w*|produc(?:e|en|ir))(?!\w)")
+# What was measured. Two runs of two wrote «higher energy usage» and «increased energy
+# consumption» for «higher energy costs».
+MEASURES = (("cost", r"costs?|bills?|expens(?:e|es)|expenditures?|costes?|costos?|facturas?|gastos?"),
+            ("price", r"prices?|precios?"), ("consumption", r"consumption|usage|consumos?"),
+            ("power", r"power(?!\s+(?:plant|grid|system|network)s?)|potencias?"), ("accuracy", r"accurac(?:y|ies)|exactitud"),
+            ("precision", r"precision"), ("recall", r"recall|sensitivity|sensibilidad"), ("risk", r"risks?|riesgos?"),
+            ("mortality", r"mortality|deaths?|mortalidad|muertes?"), ("incidence", r"incidence|incidencia"),
+            ("prevalence", r"prevalence|prevalencia"))
+_MEASURE = re.compile(r"(?<!\w)(?:" + "|".join(f"(?P<{k}>{rx})" for k, rx in MEASURES) + r")(?!\w)")
+# Praise and priority the authors did not claim: «potent» -> «unprecedented», «a controller» ->
+# «the first controller» (the «unsupported» class of Zhang 2026, arXiv:2607.16212).
+_CLAIMED = re.compile(r"(?<!\w)(?:unprecedented|groundbreaking|revolutionary|unparalleled|remarkabl[ey]|unique|"
+                      r"state-of-the-art|never\s+before|dramatic(?:ally)?|drastic(?:ally)?|crucial(?:ly)?|"
+                      r"for\s+the\s+first\s+time|(?:the|our)\s+first(?=\s+[^\W\d]+)(?!\s+(?:is|was|one|of)\b)|"
+                      r"sin\s+precedentes|revolucionari[oa]s?|notablemente|unic[oa]s?|drasticamente|crucial(?:es)?|"
+                      r"por\s+primera\s+vez|(?:el|la)\s+primer[oa]?(?=\s+[^\W\d]+))(?!\w)")
+_ONE_OF = re.compile(r"(?<!\w)(?:(?:one|some)\s+of|among)\s+the\s+(first|best|most|main|\w{3,}est)(?!\w)|"
+                     r"(?<!\w)(?:un[oa]s?\s+de|entre)\s+l[oa]s\s+(primer|mejor|mayor|principal|mas(?=\s))")
+_ORDINAL = re.compile(r"(?<!\w)(?:first\w*|initial\w*|primer\w*|inicial\w*|novel|new|nuev[oa]s?|only|sol[oa]|solamente)(?!\w)")
+
+
+def scope_changes(original, variant):
+    """What makes a sentence say more, or less, than the authors did without touching a figure
+    or a hedge: «some» for «all», «should» for «must», «causes» for «is associated with»,
+    «leads to» for «offsets», «consumption» for «cost», a «first» or an «unprecedented» nobody
+    claimed. An amount, a duty or a measure counts only when one came for another; many good
+    rewrites drop or add a word of these."""
+    o, v = norm(original), norm(variant)
+    out = []
+
+    def swapped(rx, far):
+        a, b = ([(m.lastgroup, m.group(0)) for m in rx.finditer(t)] for t in (o, v))
+        ca, cb = collections.Counter(k for k, _ in a), collections.Counter(k for k, _ in b)
+        gone, new = list((ca - cb).elements()), list((cb - ca).elements())
+        for x in gone:
+            y = next((y for y in new if far(x, y)), None)
+            if y is not None:
+                new.remove(y)
+                out.append("«%s» became «%s»" % (next(w for k, w in a if k == x), next(w for k, w in b if k == y)))
+    swapped(_AMOUNT, lambda x, y: frozenset((x, y)) in _FAR)
+    swapped(_DUTY, lambda x, y: "must" in (x, y))
+    ma, mb = ({m.lastgroup: m.group(0) for m in _MEASURE.finditer(t)} for t in (o, v))
+    gone, new = [ma[k] for k in ma if k not in mb], [mb[k] for k in mb if k not in ma]
+    out += [f"«{x}» became «{y}»" for x, y in zip(gone, new)]
+    ta, tb, ca, cb = (rx.findall(t) for rx in (_TOGETHER, _CAUSE) for t in (o, v))
+    if len(ta) > len(tb) and len(cb) > len(ca):
+        out.append(f"«{ta[0]}» became «{cb[-1]}»")
+    if len(_WORKS_AGAINST.findall(o)) > len(_WORKS_AGAINST.findall(v)) and len(_BRINGS.findall(v)) > len(_BRINGS.findall(o)):
+        out.append(f"«{_WORKS_AGAINST.search(o).group(0)}» became «{_BRINGS.findall(v)[-1]}»")
+    for m in _ONE_OF.finditer(o):  # «one of the first studies» -> «the first study»
+        word = m.group(1) or m.group(2)
+        if not _ONE_OF.search(v) and re.search(rf"(?<!\w)(?:the|el|la)\s+(?:\w+\s+)?{word}", v):
+            out.append(f"«{m.group(0)}» became «{word}»")
+    if len(_CLAIMED.findall(v)) > len(_CLAIMED.findall(o)):
+        have, numbered = _CLAIMED.findall(o), _ORDINAL.search(o)  # «First, we…» -> «The first step…»
+        new = [x for x in _CLAIMED.findall(v) if x not in have and not (numbered and re.search("first|primer", x))]
+        out += [f"«{x}» is new" for x in new[:1]]
+    return out
+
+
+QUOTE = re.compile(r'"([^"\n]{0,800})"|“([^”\n]{0,800})”|«([^»\n]{0,800})»')
+
+
+def quotations(text):
+    """Quoted passages of 12+ characters, paired in order: in «called it "naive" while
+    others said "bold"» there are two short quotes, not one long one between them."""
+    return [q for m in QUOTE.finditer(text) for q in [next(g for g in m.groups() if g is not None)] if len(q) >= 12]
+
+
+def quote_changes(original, variant):
+    """Quotations of the original that are not word for word in the variant, or are there
+    without quotation marks: another author's words as one's own. The quoted words are what
+    humanizers change most: 11 to 15 of 15 in every one of 11 commercial tools (Wang et al.
+    2026, arXiv:2611.00359)."""
+    flat = lambda s: " ".join(s.replace("’", "'").replace("‘", "'").lower().split()).strip(" .,;:")  # noqa: E731
+    have, out = flat(variant), []
+    # any mark will do, and a quotation may now sit inside a longer one
+    marked = [flat(q) for q in re.findall(r"[\"“”«‘'’]([^\"“”«»\n]{8,800}?)[\"“”»’'](?!\w)", variant)] + [
+        flat(q) for q in quotations(variant)]
+    for q in quotations(original):
+        short = " ".join(q.split()[:6]) + ("…" if len(q.split()) > 6 else "")
+        if flat(q) not in have:
+            out.append(f"«{short}» is not word for word")
+        elif not any(flat(q) in m for m in marked):
+            out.append(f"«{short}» lost its quotation marks")
+    return out
+
+
 # Capitalized words that are not proper nouns even when they do not open a sentence.
 NOT_PROPER = {
     "el", "la", "los", "las", "un", "una", "unos", "unas", "de", "del", "y", "o", "en",
@@ -618,11 +759,17 @@ def bounds(text, loose=False):
 def bounds_flipped(original, variant):
     """Limits that came back the other way round («at least 12%» -> «less than 12%»): the
     opposite claim, not a loose one, so a try that does it is never used."""
-    want, spelled_o = bounds(original)
-    have, spelled_v = bounds(variant)
-    other = {"upper": "lower", "lower": "upper"}
-    return [f"«{spelled_o[k]}» became «{spelled_v[(k[0], other[k[1]])]}»" for k in want
-            if not have[k] and have[(k[0], other[k[1]])] and not want[(k[0], other[k[1]])]]
+    out = []
+    for loose in (False, True):  # «women over 60» -> «women under 60» has no % and no «than»
+        want, spelled_o = bounds(original, loose)
+        have, spelled_v = bounds(variant, loose)
+        for k in want:
+            back = (k[0], {"upper": "lower", "lower": "upper"}[k[1]])
+            # «the cost over 24 h» and «the cost within 24 h» are one period
+            period = loose and any(re.match(r"within|up\s+to|hasta", x) for x in (spelled_o[k], spelled_v.get(back, "")))
+            if not have[k] and have[back] and not want[back] and not period:
+                out.append(f"«{spelled_o[k]}» became «{spelled_v[back]}»")
+    return list(dict.fromkeys(out))
 
 
 def limits_lost(original, variant):
@@ -639,7 +786,8 @@ def bound_changes(original, variant):
     have, spelled_v = bounds(variant)
     flipped = bounds_flipped(original, variant)
     if flipped:
-        turned = {k[0] for k in want if not have[k]} & {k[0] for k in have if not want[k]}
+        lo, lv = bounds(original, True)[0], bounds(variant, True)[0]
+        turned = {k[0] for k in lo if not lv[k]} & {k[0] for k in lv if not lo[k]}
         want = collections.Counter({k: n for k, n in want.items() if k[0] not in turned})
         have = collections.Counter({k: n for k, n in have.items() if k[0] not in turned})
     figs_o, figs_v = figures(original)[0], figures(variant)[0]
@@ -766,26 +914,62 @@ def spread_lost(original, variant):
 # they passed every check.
 UNITS = {}
 for _names in ("ms millisecond milliseconds milisegundo milisegundos", "us µs microsecond microseconds",
-               "s sec secs second seconds segundo segundos", "min mins minute minutes minuto minutos",
+               "ns nanosecond nanoseconds nanosegundo nanosegundos", "s sec secs second seconds segundo segundos", "min mins minute minutes minuto minutos",
                "h hr hrs hour hours hora horas", "day days dia dias", "week weeks semana semanas",
                "month months mes meses", "year years yr yrs ano anos", "w watt watts vatios",
                "kw kilowatt kilowatts kilovatios", "mw megawatt megawatts megavatios", "gw", "wh", "kwh",
                "mwh", "gwh", "twh", "v volt volts voltios", "kv", "hz", "khz", "mhz", "ghz", "kb", "mb", "gb", "tb",
                "mg", "g gram grams gramo gramos", "kg", "t ton tons tonne tonnes tonelada toneladas",
                "mm", "cm", "m meter meters metre metres metro metros", "km", "ml", "l liter liters litro litros",
+               "nm nanometer nanometers nanometre nanometres nanometro nanometros",
+               "um µm micrometer micrometers micrometre micrometres micron microns micra micras",
+               "ug µg microgram micrograms microgramo microgramos", "ng", "ul µl microliter microliters microlitre "
+               "microlitres microlitro microlitros", "ev electronvolt electronvolts electronvoltio electronvoltios",
+               "kev", "k kelvin kelvins", "°c celsius", "°f fahrenheit", "pa pascal pascals", "kpa", "mpa", "gpa", "bar bars",
+               "a ampere amperes amp amps amperio amperios", "ma milliamp milliamps milliampere milliamperes", "ah", "mah",
+               "mt", "mol mole moles", "mmol", "umol µmol", "molar", "j joule joules julio julios", "kj", "mj", "gj",
+               "n newton newtons", "kn", "db", "rpm", "fps", "kbps", "mbps", "gbps",
                "million millions millon millones", "billion billions", "trillion trillions"):
-    UNITS.update({_n: _names.split()[0] for _n in _names.split()})
-_UNIT = re.compile(r"[\s\u00a0\u202f-]?(" + "|".join(sorted(map(re.escape, UNITS), key=len, reverse=True)) + r")(?!\w)")
+    UNITS.update({_n.replace("µ", "μ"): _names.split()[0] for _n in _names.split()})  # as norm() leaves «µ»
+_UNIT_WORD = "(?:" + "|".join(sorted(map(re.escape, UNITS), key=len, reverse=True)) + ")"
+# «150.3 mAh/g», «150.3 mAh g⁻¹», «2 kWh per day»: what it is divided by is part of the unit
+_UNIT = re.compile(rf"[\s\u00a0\u202f-]?({_UNIT_WORD})(?!\w)(?:(?:\s?/\s?|\s+(?:per|por)\s+)({_UNIT_WORD})(?!\w)|"
+                   rf"[\s·.]?({_UNIT_WORD})(?:\^?\{{?-1\}}?|⁻¹)(?!\w))?")
+CASED = {"mt", "mw", "mwh", "mj", "mpa", "nm", "mm", "um", "ma"}  # «MW» is not «mW», nor «nM» «nm»
+CAPITAL = {"a", "k", "n", "j"}  # «5 A» is a current, «5 a day» is not
+
+
+def _unit_of(written):
+    """The unit as one name: «hours» and «h» are «h»; «mW» and «MW» are two."""
+    low = norm(written).replace("µ", "μ")
+    name = UNITS[low]
+    if name in CASED and len(written) == len(name):
+        if name in ("nm", "mm", "um"):  # nanometres or nanomolar
+            return name[0] + "molar" if written[-1] == "M" else name
+        return ("M" if written[0] == "M" else "m") + name[1:]
+    return name
 
 
 def figure_units(text):
     """{value: the units it is written with} («9.5 hours» and «9.5 h» are one unit)."""
     out = {}
     for key, _, start, end in figure_spans(text):
-        m = _UNIT.match(norm(text[end:end + 16]))
-        if m and not (len(m.group(1)) < 3 and text[:start].rstrip()[-1:] in CURRENCY):  # «$5 m»: millions
-            out.setdefault(key, {})[UNITS[m.group(1)]] = text[end + m.start(1):end + m.end(1)]
+        after = unicodedata.normalize("NFC", text[end:end + 32]).translate(APOSTROPHES).replace("µ", "μ").replace("−", "-")
+        m = _UNIT.match(norm(after)) if len(norm(after)) == len(after) else None
+        if m and m.group(1) in CAPITAL and after[m.start(1)].islower():
+            m = None
+        if m and not (len(m.group(1)) < 3 and (text[:start].rstrip()[-1:] or " ") in CURRENCY):  # «$5 m»: millions
+            per = 2 if m.group(2) else 3 if m.group(3) else None
+            unit = _unit_of(after[m.start(1):m.end(1)])
+            if per:
+                unit += "/" + _unit_of(after[m.start(per):m.end(per)])
+            out.setdefault(key, {})[unit] = after[m.start(1):m.end()]
     return out
+
+
+def _same_unit(a, b):
+    """«kWh/day» and a «kWh» whose «a day» the reader finds further on may be one unit."""
+    return a == b or ("/" in a) != ("/" in b) and a.split("/")[0] == b.split("/")[0]
 
 
 def unit_changes(original, variant):
@@ -794,7 +978,7 @@ def unit_changes(original, variant):
     a, b = figure_units(original), figure_units(variant)
     _, spelled = figures(original)
     return [f"«{spelled[k]} {next(iter(a[k].values()))}» became «{spelled[k]} {next(iter(b[k].values()))}»"
-            for k in a if k in b and not set(a[k]) & set(b[k])]
+            for k in a if k in b and not any(_same_unit(x, y) for x in a[k] for y in b[k])]
 
 
 # «5% more efficient» is no rise, «5% more energy» is
@@ -995,7 +1179,16 @@ _MONTH = re.compile(r"\b(?:(?:[Jj]an|[Ff]ebr)uary|March|April|May(?=\s+(?:to|and
 ANTONYMS = (("same", "different"), ("includ", "exclud"), ("remov", "kept|keep|retain"), ("accept", "reject"),
             ("maximi", "minimi"), ("positiv", "negativ"), ("known", "unknown"), ("online", "offline"),
             ("linear", "nonlinear|non-linear"), ("mism", "distint|diferent"), ("inclu", "exclu"),
-            ("elimin", "conserv|mantuv"), ("acept", "rechaz"), ("conocid", "desconocid"))
+            ("elimin", "conserv|mantuv"), ("acept", "rechaz"), ("conocid", "desconocid"),
+            ("inside|within", "outside"), ("indoor", "outdoor"), ("above", "below"), ("charg", "discharg"),
+            ("import(?:s|ed|ing)?(?!\\w)", "export"), ("buy|bought|purchas", "sell|sold"), ("supervis", "unsupervis"),
+            ("symmetr", "asymmetr"), ("stable", "unstable"), ("possible", "impossible"), ("summer", "winter"),
+            ("upstream", "downstream"), ("short-term", "long-term"), ("strong", "weak"), ("agree", "disagree"),
+            ("dentro", "fuera"), ("encima", "debajo"), ("carg", "descarg"), ("compr(?:a|o|e)", "vend|venta"),
+            ("underestimat", "overestimat"), ("voluntar", "mandator|compulsor|obligator"),
+            ("slow(?:s|ed|ing)?(?!\\w)", "accelerat|speed(?:s|ed|ing)?\\s+up"), ("subestim", "sobreestim|sobrestim"),
+            ("supervisad", "no\\s+supervisad"), ("estable", "inestable"), ("posible", "imposible"), ("verano", "invierno"),
+            ("a\\s+corto\\s+plazo", "a\\s+largo\\s+plazo"), ("fuerte", "debil"))
 
 
 def _words(text):
@@ -1343,6 +1536,21 @@ def main():
         print("\nCONDITIONS, order or dates that may have changed (would a reader repeat the same "
               "steps? review.py shows where):")
         for f, changes in methods:
+            print(f"  {short_name(f, 30)}: " + "; ".join(changes))
+    quotes = [(f, quote_changes(texts[args.original], texts[f])) for f in args.variants]
+    quotes = [(f, c) for f, c in quotes if c]
+    if quotes:
+        failed = True
+        print("\nQUOTATIONS that changed (another author's words: put them back exactly, in quotation marks):")
+        for f, changes in quotes:
+            print(f"  {short_name(f, 30)}: " + "; ".join(changes))
+    scopes = [(f, [c for x, y in side_by_side(texts[args.original], texts[f]) for c in scope_changes(x, y)])
+              for f in args.variants]
+    scopes = [(f, c) for f, c in scopes if c]
+    if scopes:
+        print("\nSCOPE that may have changed (how much, how binding, what causes what, a merit nobody "
+              "claimed; read each):")
+        for f, changes in scopes:
             print(f"  {short_name(f, 30)}: " + "; ".join(changes))
     if warnings:
         print("\nNEGATIONS from the original that no longer appear the same (review by hand):")

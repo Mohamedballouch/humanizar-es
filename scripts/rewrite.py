@@ -543,7 +543,6 @@ def copied_share(original, rewritten, run=COPY_RUN):
     return sum(m.size for m in sm.get_matching_blocks() if m.size >= run) / max(1, len(b))
 
 
-QUOTE = re.compile(r'"([^"\n]{0,800})"|“([^”\n]{0,800})”|«([^»\n]{0,800})»')
 PARENTHESES = re.compile(r"\(([^()]*)\)")
 ROMAN = re.compile(r"c{0,3}(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})", re.I)
 
@@ -561,15 +560,7 @@ def references(text):
     return found
 
 
-def quotations(text):
-    """Quoted passages of 12+ characters, paired in order: in «called it "naive" while
-    others said "bold"» there are two short quotes, not one long one between them."""
-    found = []
-    for m in QUOTE.finditer(text):
-        q = next(g for g in m.groups() if g is not None)
-        if len(q) >= 12:
-            found.append(q)
-    return found
+quotations = check.quotations
 
 
 def citation_problem(original, rewritten):
@@ -578,11 +569,8 @@ def citation_problem(original, rewritten):
     («(De Anima, libro i, cap. vi)»). HIP did both on a test essay; a changed quote or an
     invented source is worse than any detector score. A bracket the try only rewords
     («(from 5% to 30% within two years)») is not a new reference."""
-    norm = lambda s: " ".join(s.replace("’", "'").replace("‘", "'").lower().split()).strip(" .,;:")  # noqa: E731
-    have = norm(rewritten)
-    for q in quotations(original):
-        if norm(q) not in have:
-            return "(quote changed)"
+    if check.quote_changes(original, rewritten):
+        return "(quote changed)"
     words = re.findall(r"\w+", original)
     lower = {w.lower() for w in words}
     for r in references(rewritten):
@@ -1586,7 +1574,7 @@ def meaning_flags(source, text, fmt="text"):
         out.append("claim firmer " + ", ".join(f"«{x}»" for x in boosters))
     return (out + check.comparison_changes(a, b) + check.bound_changes(a, b)
             + check.unit_changes(a, b) + check.direction_changes(a, b) + check.significance_changes(a, b)
-            + check.order_changes(a, b) + check.method_changes(a, b))
+            + check.order_changes(a, b) + check.method_changes(a, b) + check.scope_changes(a, b))
 
 
 def ranking(i, written, label=""):
