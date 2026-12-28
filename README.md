@@ -342,7 +342,7 @@ python3 scripts/rewrite.py my-text.txt -o rewritten.txt --concepts concepts.txt 
 most often changes: a figure, a negation, a claim made firmer, a comparison that may have
 flipped («outperform» -> «outperformed by»), a limit on a figure that is gone («less than
 0.5%» -> «0.5%»), the same figures with another result (a unit, a rise for a fall, two values
-that changed places), a dropped or added sentence. Read every pair. The model drops currency
+that changed places), another procedure (an «only» gone, «before» for «after»), a dropped or added sentence. Read every pair. The model drops currency
 signs as it drops `%`; `rewrite.py` puts both back («$150 billion»), and writes figures and
 spelling as the original does («18,4 %», not «18.4%»; «coste», not «costo»). `check.py`
 also names the Spanish words that lost their accent.
@@ -501,7 +501,7 @@ No. It changes who wrote the sentences and their rhythm, not the spelling.
 Three of four essays reached 0% in Grammarly, and the latest one passes Grammarly, GPTZero
 and ZeroGPT at once. The pieces that can be deterministic are (the joining is seeded;
 ZeroGPT gives the same score for the same text), output that copies the original is
-refused, and 234 tests run on every change on Ubuntu, macOS and Windows. Detectors drift
+refused, and 239 tests run on every change on Ubuntu, macOS and Windows. Detectors drift
 over time, which is why every session carries controls.
 
 **Does the selection step send my text anywhere?**
@@ -557,7 +557,7 @@ humanizar-es/
 │   └── join.py              stage 3: rebuild the rhythm of each paragraph
 ├── examples/                worked examples in Spanish and English
 ├── references/              every measurement, and how to measure
-└── tests/                   234 tests on Ubuntu, macOS and Windows (no network, no model)
+└── tests/                   239 tests on Ubuntu, macOS and Windows (no network, no model)
 ```
 
 The old script names (`hip.py`, `unir.py`, `verificar_fidelidad.py`, `instalar_hip.py`)

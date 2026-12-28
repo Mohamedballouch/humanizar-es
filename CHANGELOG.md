@@ -1,5 +1,29 @@
 # Changelog
 
+## 5.14.0 — December 28, 2026
+
+**A methods section: would a reader repeat the same experiment?** (references/evidence.md §2m)
+
+The model wrote «the MILP benchmark takes the limit into account» for «only the MILP benchmark
+respects the limit», and nothing showed it.
+
+- **METHOD**, a new flag of `review.py`, `check.py` (CONDITIONS, order or dates) and the
+  candidates: an «only» or an «unless» that is gone, «before» for «after», «every 1,000 steps»
+  that is once, another month, a word for its opposite («same», «different»), the steps of a
+  procedure in another order. A flag and not a refusal: there are many ways to say each.
+- **A join that reads as one more thing of a list takes a comma**: «We compared the method with
+  two baselines, and the rule-based controller charges…». Without it the sentence compares
+  three things. Only where it can be misread, 5 of 18 real paragraphs: at every new subject it
+  raised an open detector's score by 5 points, and there by none (evidence §2n).
+- **`review.py` shows what only the whole paragraph shows**, like the order of its steps, above
+  its pairs.
+- **`check.py` checks a text that names nothing**: with no concept to look for it stopped with an
+  error, and the figures, limits and the rest went unchecked.
+- **«$\$$0.10»** is made plain, as «$\$0.10$» was: it cost a paragraph all its six tries.
+- **Open detectors measured as a proxy** (evidence §2l): four of five cannot tell AI from human
+  in a paper's prose, and `references/detectors.md` says how to find out. By the fifth, joining
+  is what lowers the score, and 5.10.0's «;» rule costs little if anything.
+
 ## 5.13.0 — December 26, 2026
 
 **A results section: the same figures and another result** (references/evidence.md §2k).

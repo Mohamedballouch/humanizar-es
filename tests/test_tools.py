@@ -560,6 +560,73 @@ class Check(unittest.TestCase):
             self.assertIn(flipped[0], run(sys.executable, script("check.py"), a, b).stdout)
             self.assertIn("COMPARISON " + flipped[0], run(sys.executable, script("review.py"), a, b).stdout)
 
+    def test_what_a_methods_section_turns_on(self):
+        """Eight of twelve errors that change an experiment passed every check before 5.14.0."""
+        for a, b, what in (
+                ("The action was ignored unless a machine had failed.", "The action was ignored if a machine had failed.",
+                 "«unless» is gone"),
+                ("Only the MILP benchmark respects the limit.", "The MILP benchmark respects the limit.", "«only» is gone"),
+                ("The battery was charged before the controller started.",
+                 "The battery was charged after the controller started.", "what comes before and after was turned round"),
+                ("The network was updated every 1,000 steps.", "The network was updated after 1,000 steps.",
+                 "«every 1,000» is no longer a frequency"),
+                ("Data from January to December 2022.", "Data from June to December 2022.", "«January» became «June»"),
+                ("Both use the same battery model.", "The two use different battery models.",
+                 "«same…» became «different…»"),
+                ("Records with gaps were removed.", "Records with gaps were kept.", "«remov…» became «kept…»"),
+                ("Primero se cargó la batería. Luego actuó el controlador nuevo. Finalmente se calculó el coste diario.",
+                 "Primero actuó el controlador nuevo. Luego se cargó la batería. Finalmente se calculó el coste diario.",
+                 "the steps are in another order")):
+            self.assertEqual(check.method_changes(a, b), [what], a)
+
+    def test_the_same_method_in_other_words(self):
+        for a, b in (
+                ("First, the battery was charged to 50%. Next, the controller chose an action every 15 minutes. "
+                 "Finally, the daily cost was computed at midnight.",
+                 "To begin, we charged the battery to 50%. The controller then picked an action every 15 minutes, "
+                 "and at midnight the daily cost was computed."),
+                ("Training continued until the validation cost stopped improving.",
+                 "Once the validation cost stopped improving, training ended."),
+                ("Before training, records with gaps were removed.",
+                 "Records with gaps were removed before the network was trained."),
+                ("The controller only acts when the price is low.", "The controller acts solely when prices are low."),
+                ("It chose an action every 15 minutes.", "Actions were chosen at 15-minute intervals."),
+                ("The action was used unless a machine had failed.", "The action was used if no machine had failed."),
+                ("Both use the same battery model but different solvers.",
+                 "The two share one battery model but use different solvers."),
+                ("All plants except one use solar power.", "All but one of the plants use solar power."),
+                ("Results may change from March to May.", "Results may vary between March and May.")):
+            self.assertEqual(check.method_changes(a, b), [], a)
+
+    def test_the_review_sheet_shows_what_only_the_paragraph_shows(self):
+        original = ("First, the battery was charged to half. Next, the controller chose one action. "
+                    "Finally, the daily bill was computed.\n")
+        rewritten = ("First, the controller chose one action. Next, the battery was charged to half. "
+                     "Finally, the daily bill was computed.\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            a, b = os.path.join(tmp, "a.txt"), os.path.join(tmp, "b.txt")
+            for path, body in ((a, original), (b, rewritten)):
+                with open(path, "w", encoding="utf-8") as fh:
+                    fh.write(body)
+            r = run(sys.executable, script("review.py"), a, b)
+            self.assertIn("**FLAG for the whole paragraph:** METHOD the steps are in another order", r.stdout)
+            self.assertIn("1 METHOD", r.stdout)
+            self.assertIn("the steps are in another order", run(sys.executable, script("check.py"), a, b).stdout)
+
+    def test_a_text_without_names_is_checked_all_the_same(self):
+        """check.py stopped with an error, and its figures and limits went unchecked."""
+        with tempfile.TemporaryDirectory() as tmp:
+            a, b = os.path.join(tmp, "a.txt"), os.path.join(tmp, "b.txt")
+            for path, body in ((a, "The plant runs and the cost is lower every day."),
+                               (b, "The plant runs and the cost is lower every day by 7%.")):
+                with open(path, "w", encoding="utf-8") as fh:
+                    fh.write(body + "\n")
+            r = run(sys.executable, script("check.py"), a, b)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("No concepts to look for", r.stdout)
+            self.assertIn("added 7", r.stdout)
+            self.assertEqual(run(sys.executable, script("check.py"), a, a).returncode, 0)
+
     def test_a_plus_minus_that_is_gone(self):
         a = "A mean cost of $3,768 ± 212 a day."
         self.assertEqual(check.spread_lost(a, "The mean cost was $3,768 (212) a day."), ["± 212"])
@@ -721,6 +788,33 @@ class Join(unittest.TestCase):
         es = join.join_text("El modelo falla. La Tabla 2 lo muestra. García y Pérez (2020) lo "
                             "midieron antes.\n", lang="es")
         self.assertIn("García y Pérez (2020)", es)
+
+    def test_a_join_that_reads_as_one_more_thing_of_a_list_takes_a_comma(self):
+        """«We compared the method with two baselines and the rule-based controller charges…»
+        reads as three things compared; found in three real texts."""
+        import random
+
+        class And(random.Random):  # every join drawn is an «and»
+            def randrange(self, *a):
+                return 0
+
+        def one(text, lang="en"):
+            return join.join_with_pauses(text, {"Adam", "Markov"}, 0, And(1), lang=lang)
+        self.assertEqual(one("We compared the method with two baselines. The rule-based controller charges it."),
+                         "We compared the method with two baselines, and the rule-based controller charges it.")
+        self.assertEqual(one("It is formulated as a Markov model. A case study validates it."),
+                         "It is formulated as a Markov model, and a case study validates it.")
+        self.assertEqual(one("The network had ReLU activations. The optimizer, with a rate of 0.01, was new."),
+                         "The network had ReLU activations; the optimizer, with a rate of 0.01, was new.")
+        self.assertEqual(one("El método se comparó con dos referencias. El controlador carga la batería.", "es"),
+                         "El método se comparó con dos referencias, y el controlador carga la batería.")
+        # nothing to misread: a figure or no noun at the end, a pronoun next
+        for text, joined in (
+                ("It was updated every 1,000 steps. The rate fell.", "It was updated every 1,000 steps and the rate fell."),
+                ("The cost was lower. The plant ran.", "The cost was lower and the plant ran."),
+                ("The plant ran with two lines. It chose one.", "The plant ran with two lines and it chose one.")):
+            self.assertEqual(one(text), joined)
+        self.assertEqual(one("Funciona con dos líneas. Se eligió una.", "es"), "Funciona con dos líneas y se eligió una.")
 
     def test_a_sentence_that_opens_with_a_clause_joins_with_a_semicolon(self):
         """A real run joined «… of the power grid and while its application …» and «… still
@@ -1186,10 +1280,11 @@ class Rewrite(unittest.TestCase):
     def test_a_price_written_as_latex_is_plain_again(self):
         """«from $\\$0.09$ to $\\$0.24$» for «from $0.09 to $0.24»: a try refused for symbols."""
         original = "The tariff of the plant rises from $0.09 to $0.24 per kWh in the evening of every working day."
-        out, text = self._one_paragraph(original, [
-            "plant pays a tariff that goes up from $\\$0.09$ to \\$0.24 per kWh on the evenings it works."])
-        self.assertEqual(text, "The tariff plant pays a tariff that goes up from $0.09 to $0.24 per kWh on the "
-                               "evenings it works.")
+        for low, high in (("$\\$0.09$", "\\$0.24"), ("$\\$$0.09", "$\\$$0.24"), ("\\$0.09", "$\\$0.24$")):
+            out, text = self._one_paragraph(original, [
+                f"plant pays a tariff that goes up from {low} to {high} per kWh on the evenings it works."])
+            self.assertEqual(text, "The tariff plant pays a tariff that goes up from $0.09 to $0.24 per kWh on "
+                                   "the evenings it works.", low)
 
     def test_a_try_that_changes_a_limit_is_retried(self):
         original = "The controller cuts the cost of the plant while throughput drops by less than 0.5% a day."

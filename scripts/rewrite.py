@@ -996,8 +996,8 @@ def one_try(p, args, concepts, lang, lead=None):
     r = repair_brackets(shown, rewrite_paragraph(shown, args.threads, args.temperature, lead, lang))
     if fmt != "latex" and "\\%" not in shown:
         r = r.replace("\\%", "%")  # HIP writes LaTeX's «\%» for a plain «%» now and then
-    if fmt != "latex" and "\\$" not in shown:  # «$\$0.09$» and «\$0.09» for a plain «$0.09»
-        r = re.sub(r"\$?\\\$(\d[\d.,]*\d|\d)\$?(?!\d)", r"$\1", r)
+    if fmt != "latex" and "\\$" not in shown:  # «$\$0.09$», «$\$$0.10», «\$0.09» for a plain «$0.09»
+        r = re.sub(r"\$?\\\$\$?(\d[\d.,]*\d|\d)\$?(?!\d)", r"$\1", r)
     if fmt != "latex" and "$" not in shown:  # and «$B=3$» for a plain «B = 3»
         r = re.sub(r"\$([^$\n]{1,60})\$", r"\1", r)
     r = drop_repeated_citations(r, citation_numbers(pieces, cites))
@@ -1586,7 +1586,7 @@ def meaning_flags(source, text, fmt="text"):
         out.append("claim firmer " + ", ".join(f"«{x}»" for x in boosters))
     return (out + check.comparison_changes(a, b) + check.bound_changes(a, b)
             + check.unit_changes(a, b) + check.direction_changes(a, b) + check.significance_changes(a, b)
-            + check.order_changes(a, b))
+            + check.order_changes(a, b) + check.method_changes(a, b))
 
 
 def ranking(i, written, label=""):

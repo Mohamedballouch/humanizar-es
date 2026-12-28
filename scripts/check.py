@@ -975,6 +975,95 @@ def order_changes(original, variant, terms=()):
     return list(dict.fromkeys(out))
 
 
+# What a methods section turns on besides its figures: to whom, when, in what order, how often.
+_ONLY = re.compile(r"(?<!\w)(?:only|solely|exclusively|alone|just|solo|solamente|unicamente|exclusivamente)(?!\w)")
+_EXCEPT = re.compile(r"(?<!\w)(?:unless|except|excluding|excluded|apart\s+from|other\s+than|all\s+but|tod[oa]s\s+menos|"
+                     r"salvo|excepto|"
+                     r"a\s+menos\s+que|a\s+no\s+ser\s+que)(?!\w)")
+_WHEN = re.compile(r"(?<!\w)(?:(?P<before>before|prior\s+to|antes\s+del?|antes\s+de\s+que)|"
+                   r"(?P<after>after|following|once|despues\s+del?|tras|una\s+vez))(?!\w)")
+_EVERY = re.compile(r"(?<!\w)(?:every|each|per|once\s+every|cada|por\s+cada)\s+(" + _FIGURE + r")")
+_STEP = re.compile(r"(?:^|[.;]\s+)(?:first|firstly|second|secondly|third|next|then|after\s+that|afterwards|finally|"
+                   r"lastly|primero|segundo|tercero|luego|despues|a\s+continuacion|finalmente|por\s+ultimo)(?!\w)")
+MONTHS = {m: i % 12 for i, m in enumerate(
+    "january february march april may june july august september october november december enero febrero "
+    "marzo abril mayo junio julio agosto septiembre octubre noviembre diciembre".split())}
+_MONTH = re.compile(r"\b(?:(?:[Jj]an|[Ff]ebr)uary|March|April|May(?=\s+(?:to|and|\d|-|–))|June|July|August|September|"
+                    r"October|November|December|[Ee]nero|[Ff]ebrero|[Mm]arzo|[Aa]bril|[Mm]ayo|[Jj]unio|[Jj]ulio|"
+                    r"[Aa]gosto|[Ss]eptiembre|[Oo]ctubre|[Nn]oviembre|[Dd]iciembre)\b")
+# word beginnings; one for the other turns the sentence round
+ANTONYMS = (("same", "different"), ("includ", "exclud"), ("remov", "kept|keep|retain"), ("accept", "reject"),
+            ("maximi", "minimi"), ("positiv", "negativ"), ("known", "unknown"), ("online", "offline"),
+            ("linear", "nonlinear|non-linear"), ("mism", "distint|diferent"), ("inclu", "exclu"),
+            ("elimin", "conserv|mantuv"), ("acept", "rechaz"), ("conocid", "desconocid"))
+
+
+def _words(text):
+    return {w[:5] for w in re.findall(r"[^\W\d_]{4,}", text)
+            if w not in ("that", "this", "with", "from", "were", "have", "been", "when", "then", "para", "este", "esta")}
+
+
+def _orders(text):
+    """[(what comes first, what comes after)] as sets of word beginnings, for every «A before
+    B», «before B, A» and «B after A»."""
+    out = []
+    for s in _SENTENCES.split(text):
+        low = norm(s)
+        for m in _WHEN.finditer(low):
+            left, right = low[:m.start()], low[m.end():]
+            if len(left.split()) < 2 and "," in right:  # «Before training, we removed…»
+                right, left = right.split(",", 1)
+            else:
+                left, right = re.split(r"[;:]", left)[-1], re.split(r"[;:,]", right)[0]
+            a, b = _words(left), _words(right)
+            a, b = a - b, b - a
+            if a and b:
+                out.append((a, b) if m.group("before") else (b, a))
+    return out
+
+
+def method_changes(original, variant):
+    """What a reader who repeats the experiment would do otherwise: an «only» or an «unless»
+    that is gone, «before» for «after», «every 1,000 steps» that is once, a month, the order
+    of the steps, a word for its opposite. To read, not to refuse: there are many ways to say
+    each of them."""
+    o, v = NOT_NEGATING.sub(" ", norm(original)), NOT_NEGATING.sub(" ", norm(variant))
+    out = []
+    if len(_ONLY.findall(o)) > len(_ONLY.findall(v)):
+        out.append(f"«{_ONLY.search(o).group(0)}» is gone")
+    if len(_EXCEPT.findall(o)) > len(_EXCEPT.findall(v)) and \
+            sum(negations(variant).values()) <= sum(negations(original).values()):
+        out.append(f"«{_EXCEPT.search(o).group(0)}» is gone")
+    for a, b in _orders(original):
+        for c, d in _orders(variant):
+            if len(a & d) + len(b & c) > len(a & c) + len(b & d) and a & d and b & c:
+                out.append("what comes before and after was turned round")
+    figs = figures(variant)[0]
+    kept = {figure_key(x) for x in _EVERY.findall(v)} | {
+        figure_key(x) for x in re.findall(rf"({_FIGURE})[\s-]+\w+\s+(?:intervals?|apart)", v)}
+    out += [f"«every {x}» is no longer a frequency" for x in _EVERY.findall(o)
+            if figure_key(x) not in kept and figs[figure_key(x)]]
+    mo, mv = ([MONTHS[norm(x)] for x in _MONTH.findall(t)] for t in (original, variant))
+    names = {MONTHS[norm(x)]: x for t in (variant, original) for x in _MONTH.findall(t)}
+    gone, new = [m for m in dict.fromkeys(mo) if m not in mv], [m for m in dict.fromkeys(mv) if m not in mo]
+    if gone and new:
+        out.append(f"«{names[gone[0]]}» became «{names[new[0]]}»")
+    has = lambda stems, t: re.search(rf"(?<!\w)(?:{stems})", t)  # noqa: E731
+    out += [f"«{has(x, o).group(0)}…» became «{has(y, v).group(0)}…»" for a, b in ANTONYMS for x, y in ((a, b), (b, a))
+            if has(x, o) and not has(y, o) and has(y, v) and not has(x, v)]
+    if len(_STEP.findall(o)) >= 3:
+        steps = [_words(norm(s)) for s in _SENTENCES.split(original)]
+        at = []
+        for i, words in enumerate(steps):
+            own = words - set().union(*(w for j, w in enumerate(steps) if j != i))
+            hits = sorted(m.start() for w in own for m in [re.search(rf"(?<!\w){w}", v)] if m)
+            at.append(hits[len(hits) // 2] if len(hits) > 1 else None)
+        known = [x for x in at if x is not None]
+        if known != sorted(known):
+            out.append("the steps are in another order")
+    return list(dict.fromkeys(out))
+
+
 SPELLING = ((r"isation", "ization"), (r"ise", "ize"), (r"ised", "ized"), (r"ises", "izes"),
             (r"ising", "izing"), (r"yse", "yze"), (r"ysed", "yzed"), (r"our", "or"),
             (r"tre", "ter"), (r"lling", "ling"), (r"lled", "led"), (r"ogue", "og"))
@@ -1142,10 +1231,10 @@ def main():
                   "whether to join it in the original before rewriting.")
         return 0
 
-    if not concepts:
-        print("ERROR: no concepts to check. Pass --concepts.", file=sys.stderr)
-        return 2
     concepts = with_definitions(concepts, texts[args.original])  # «Markov Decision Process (MDP)»
+    if not concepts:  # figures, limits, negations and the rest are checked all the same
+        print("No concepts to look for: the text names none by itself. List its terms in a file and "
+              "pass --concepts.\n")
 
     files = list(dict.fromkeys([args.original] + args.variants))  # a file named twice counts once
     args.variants = [f for f in files if f != args.original]
@@ -1170,7 +1259,7 @@ def main():
     failed = False
     for f in files:
         n = totals[f]
-        pct = 100 * n / len(concepts)
+        pct = 100 * n / len(concepts) if concepts else 100
         mark = "" if n == len(concepts) else "   <-- review"
         print(f"  {short_name(f, 30):<30} {n}/{len(concepts)} = {pct:.0f}%{mark}")
         if f != args.original and n < len(concepts):
@@ -1246,6 +1335,14 @@ def main():
         print("\nRESULTS that may have changed, with every figure in place (another unit, a rise for "
               "a fall, values that changed places; read each):")
         for f, changes in results:
+            print(f"  {short_name(f, 30)}: " + "; ".join(changes))
+    methods = [(f, [c for x, y in side_by_side(texts[args.original], texts[f]) for c in method_changes(x, y)])
+               for f in args.variants]
+    methods = [(f, c) for f, c in methods if c]
+    if methods:
+        print("\nCONDITIONS, order or dates that may have changed (would a reader repeat the same "
+              "steps? review.py shows where):")
+        for f, changes in methods:
             print(f"  {short_name(f, 30)}: " + "; ".join(changes))
     if warnings:
         print("\nNEGATIONS from the original that no longer appear the same (review by hand):")
