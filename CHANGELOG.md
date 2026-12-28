@@ -1,5 +1,31 @@
 # Changelog
 
+## 5.15.0 — December 28, 2026
+
+**What the literature says, and what a discussion section claims** (references/literature.md, evidence §2o and §2p)
+
+Twelve papers read on base-model rewriting, detectors and fidelity. Their error types, planted by
+hand, got past the checks 21 times in 33, and real runs made the same ones: «operators must be able to
+override» came back as «should», «usually within 1%» as «always», and battery degradation that
+«could offset part of the savings» as one that «may lead to partial savings».
+
+- **SCOPE**, a new flag of `review.py`, `check.py` and the candidates: how much («some» -> «all»,
+  «most» -> «almost all»), how binding («must» -> «should»), what causes what («associated with» ->
+  «causes», «offset» -> «lead to»), what was measured («energy costs» -> «energy consumption»),
+  and what nobody claimed («the first», «unprecedented»). In English and Spanish.
+- **QUOTE**: a quotation that is not word for word, or that lost its quotation marks, is flagged and fails
+  `check.py`. Only a reworded one was refused before, and only while rewriting.
+- **Units with their prefix, case and divisor**: «100 µs» -> «100 s» got through because the list had
+  another «µ»; «MW» and «mW» were one unit, and «nM», «mAh/g» and «°C» none. The unit of a
+  figure that opens the text was never looked at.
+- **«Over 60» -> «under 60» is refused**: both were limits only beside a «%» or a currency sign.
+- **Six questions for the reading of step 6** in SKILL.md, because flags are word lists: of twenty
+  errors written to test them they saw eight.
+- **An inference model was tried and left out**: it saw none of the errors in 123 real sentence pairs.
+- **Two detectors that lead a benchmark of scientific papers** call 18 and 24 of 24 human abstracts
+  AI. `references/detectors.md` says how to set a threshold, and what to cite when a detector
+  flags a text a person wrote.
+
 ## 5.14.0 — December 28, 2026
 
 **A methods section: would a reader repeat the same experiment?** (references/evidence.md §2m)

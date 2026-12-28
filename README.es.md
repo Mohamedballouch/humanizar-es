@@ -156,7 +156,8 @@ El mismo ensayo, un cambio a la vez.
 
 La tensión es real: Grammarly quiere oraciones largas y ZeroGPT castiga una oración larga
 que contenga una sola frase de manual. El ritmo solo no satisface a los dos; ritmo más
-selección, sí. Todas las mediciones: [`references/evidence.md`](references/evidence.md).
+selección, sí. Todas las mediciones: [`references/evidence.md`](references/evidence.md); qué dicen
+doce artículos: [`references/literature.md`](references/literature.md) (en inglés).
 
 ### Cómo medimos
 
@@ -348,7 +349,10 @@ cambiar el sentido: una cifra, una negación, una afirmación más firme, una co
 puede haberse invertido («outperform» -> «outperformed by»), un límite de una cifra que
 desaparece («menos de 0,5 %» -> «0,5 %»), las mismas cifras con otro resultado (una unidad, una
 subida por una bajada, dos valores que cambiaron de sitio), otro procedimiento (un «solo» que
-desaparece, «antes» por «después»), una oración perdida o agregada. Lee cada par. El
+desaparece, «antes» por «después»), otro alcance («algunas» -> «todas», «deben» -> «pueden»,
+«se asocia con» -> «causa»), una cita que ya no es literal, una oración perdida o agregada. Lee
+cada par: los avisos son listas de palabras, y se les escapa más de la mitad de los errores para
+los que no se escribieron ([evidencia](references/evidence.md) §2o). El
 modelo se come los signos de moneda igual que el `%`; `rewrite.py` devuelve ambos
 («$150 billion») y escribe las cifras y la ortografía como el original («18,4 %», no
 «18.4%»; «coste», no «costo»). `check.py` también nombra las palabras que perdieron la tilde.
@@ -502,7 +506,7 @@ No. Cambia quién escribió las oraciones y su ritmo, no la ortografía.
 Tres de los cuatro ensayos llegaron a 0% en Grammarly, y el más reciente pasa Grammarly,
 GPTZero y ZeroGPT a la vez. Lo que puede ser determinista lo es (la unión usa una semilla
 fija; ZeroGPT da el mismo número al mismo texto), la salida que copia el original se
-rechaza, y 239 pruebas corren en cada cambio en Ubuntu, macOS y Windows. Los detectores
+rechaza, y 245 pruebas corren en cada cambio en Ubuntu, macOS y Windows. Los detectores
 cambian con el tiempo; por eso cada sesión lleva controles.
 
 **¿La selección manda mi texto a algún lado?**
@@ -558,8 +562,8 @@ humanizar-es/
 │   ├── convert.py           PDF a texto, texto a PDF, LaTeX y Word a PDF
 │   └── join.py              etapa 3: reconstruye el ritmo de cada párrafo
 ├── examples/                ejemplos completos en español y en inglés
-├── references/              todas las mediciones y cómo medir
-└── tests/                   239 pruebas en Ubuntu, macOS y Windows (sin red ni modelo)
+├── references/              todas las mediciones, cómo medir y qué dice la literatura
+└── tests/                   245 pruebas en Ubuntu, macOS y Windows (sin red ni modelo)
 ```
 
 Los nombres viejos de los scripts (`hip.py`, `unir.py`, `verificar_fidelidad.py`,

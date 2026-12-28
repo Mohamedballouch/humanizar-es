@@ -21,6 +21,9 @@ one split in two, one dropped, one added) and flags each pair:
              for a fall, a finding significant or not, two values that changed places
   METHOD     an «only», an «unless» or an «every N» gone, «before» for «after», another month,
              a word for its opposite, the steps in another order
+  SCOPE      how much («some» -> «all»), how binding («should» -> «must»), what causes what
+             («associated with» -> «causes»), a «first» or «unprecedented» nobody claimed
+  QUOTE      quoted words that are not word for word, or lost their quotation marks
   CONCEPT    a concept of concepts.txt missing from the rewritten paragraph
   DROPPED    an original sentence, or most of one, with no counterpart
   ADDED      a new sentence, or most of one, the original does not support
@@ -168,6 +171,12 @@ def flags_for(old, new, para):
     methods = [x for x in check.method_changes(a, b) if x in para["methods"]]
     if methods:
         out.append("METHOD " + "; ".join(methods))
+    scopes = check.scope_changes(a, b)  # in this pair: «some» and «all» that change sentences cancel out
+    if scopes:
+        out.append("SCOPE " + "; ".join(scopes))
+    quotes = [x for x in check.quote_changes(a, b) if x in para["quotes"]]
+    if quotes:
+        out.append("QUOTE " + "; ".join(quotes))
     missing = [c for c in para["concepts"]
                if any(check.pattern(v).search(check.norm(a)) for v in para["variants"][c])]
     if missing:
@@ -244,14 +253,16 @@ def main():
                 + check.spread_lost(ta, tb), "limits": check.bound_changes(ta, tb),
                 "neg_added": sorted(set(neg_added)), "neg_lost": sorted(set(neg_lost)),
                 "concepts": sorted(rewrite.concepts_in(ta, concepts) - rewrite.concepts_in(tb, concepts)),
-                "names": names, "methods": check.method_changes(ta, tb), "results": check.unit_changes(ta, tb) + check.direction_changes(ta, tb)
+                "names": names, "methods": check.method_changes(ta, tb), "scopes": check.scope_changes(ta, tb),
+                "quotes": check.quote_changes(ta, tb), "results": check.unit_changes(ta, tb) + check.direction_changes(ta, tb)
                 + check.significance_changes(ta, tb) + check.order_changes(ta, tb, names), "variants": variants}
         lines += [f"## Paragraph {i}", ""]
         if ta == tb:
             lines += ["Unchanged: the original as it was (rewrite it, or it reads as AI).", ""]
         pairs = align(sentences(ta), sentences(tb))
         said = " ".join(f for old, new in pairs for f in flags_for(old, new, para))
-        whole = [f"{kind} {x}" for kind, key in (("RESULT", "results"), ("LIMIT", "limits"), ("METHOD", "methods"))
+        whole = [f"{kind} {x}" for kind, key in (("RESULT", "results"), ("LIMIT", "limits"), ("METHOD", "methods"),
+                                                         ("SCOPE", "scopes"), ("QUOTE", "quotes"))
                  for x in para[key] if x not in said]
         if whole:  # seen only across its sentences, like the order of the steps
             flagged += 1

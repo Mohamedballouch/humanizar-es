@@ -411,6 +411,52 @@ paragraphs, 2h to 2m, the same joins with and without it):
 
 5.14.0 does the last.
 
+## 2o. A discussion section (December 28): how much is claimed
+
+The error types of the papers in [literature.md](literature.md), first planted by hand, then looked
+for in a real section: a discussion and a conclusion, six paragraphs in Markdown, 364 words, four
+tries at once. Same model and machine.
+
+| Step | What happened |
+|---|---|
+| 33 errors planted from the papers' types (28 in English, 5 in Spanish) | 5.14.0 saw 12. Besides «some» -> «all» and the like, it missed units: «100 µs» -> «100 s» (the «µ» of its list was another character), «12 MW» -> «12 mW», and any unit of a figure that opens the text |
+| The same with 5.15.0, written from them | All 33; none of 16 faithful rewordings flagged |
+| **Twenty more errors, in other words, written after the checks and scored once** | **5.14.0 saw 5, 5.15.0 8.** This is the number to go by. «Over 60» -> «under 60», «one of the first» -> «the first» and others of the 12 missed were then added (14 of 20, no longer a test) |
+| 202 sentence pairs of eleven earlier rewrites | One flagged by SCOPE: «fundamentally reshaped» -> «dramatically altered» |
+| Run 1 (tries ranked by 5.14.0), read whole | Seven errors: «energy costs» -> «energy usage», «operators must be able to override» -> «should», degradation that «could offset part of the savings after roughly five years» -> «may lead to partial savings after 5 years» (two), «some machines» -> «machines», «all four seasons» -> «all seasons», «describe» -> «conclude». 5.14.0 names one, 5.15.0 four |
+| Run 2 (ranked by a first version of the new checks) | Seven: «most of the weeks» -> «almost all», «costs» -> «consumption», «must» -> «should», «could» -> «would», «usually … within 1%» -> «always», «reduced the energy cost by 12.4%» -> «was 12.4% less expensive», «performance under real-time prices is still unknown» -> «not to real-time prices yet». 5.14.0 names three, 5.15.0 six |
+| Run 3 (ranked by 5.15.0 as released) | Three: «roughly» gone and a controller «often ignored» that «can hardly reduce any cost» -> «not followed at all» and «cannot», which both name, and the «must» of «must be able to override» gone, which neither does |
+
+The measures («cost», «consumption»), «almost all» and «offset» were written from runs 1 and 2, so
+only run 3 tests them on tries they had not seen. Fewer errors in run 3 is what the ranking is for, but
+three runs of one text cannot show that it is the cause.
+
+An inference model was the other way to find these (Beauchemin and Khoury, 2026). `cross-encoder/nli-deberta-v3-base`,
+both directions, contradiction over 0.5: 16 of the 28 English planted errors, none of the 14
+faithful English rewordings, and **none of 123 real sentence pairs**, among them run 1's seven errors
+(0.00 for the degradation that «may lead to partial savings») and 2k's «not significant but still
+smaller» (0.46). It sees antonyms and swapped numbers, and not modality, causes, measures or units.
+It would add 700 MB and PyTorch to a skill that needs only Python, so it is not in.
+
+## 2p. The two detectors that lead a scientific benchmark (December 28)
+
+SciDet-Bench puts LLM-DetectAIve and Desklib Academic first of 27 on papers, with every threshold set
+on human papers. The same 24 human abstracts of 2008–2016 as in 2l, 18 paragraphs of 2h to 2m, each
+detector as downloaded:
+
+| Detector | AUC, AI originals against human (95% interval) | Human abstracts called AI | AI originals | Rewritten and joined |
+|---|---|---|---|---|
+| desklib/ai-text-detector-v1.01 (General) | 0.79 (0.64 to 0.93) | 5 of 24 | 10 of 18 | 6 of 18 |
+| desklib/ai-text-detector-academic-v1.01 | 0.48 (0.31 to 0.66) | **18 of 24** | 17 of 18 | 16 of 18 |
+| raj-tomar001/LLM-DetectAIve_deberta-base, not «human-written» | 0.28 (0.12 to 0.45) | **24 of 24** | 18 of 18 | 15 of 18 |
+
+The Academic one was scored again with the code of its own page, with the same results. If at most one of
+the 24 human abstracts may be flagged, the three find 0, 1 and 1 of the 18 AI originals. The benchmark's
+figures are for whole arXiv paragraphs by other models, and ours is a small set: 24 abstracts of 177 words
+on average against paragraphs of 85, all in one field, so length plays a part. What it does show is that
+a detector with a good place in a benchmark can still be useless on your texts with the threshold it
+comes with.
+
 ## 3. Why a base model
 
 Xu et al. (2026), *Base Models Look Human To AI Detectors*

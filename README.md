@@ -155,7 +155,8 @@ Same essay, one change at a time.
 
 The tension is real: Grammarly wants long sentences, ZeroGPT punishes a long sentence that
 contains one textbook clause. Rhythm alone cannot satisfy both; rhythm plus selection does.
-Every measurement: [`references/evidence.md`](references/evidence.md).
+Every measurement: [`references/evidence.md`](references/evidence.md); what twelve papers say:
+[`references/literature.md`](references/literature.md).
 
 ### How we measure
 
@@ -342,7 +343,10 @@ python3 scripts/rewrite.py my-text.txt -o rewritten.txt --concepts concepts.txt 
 most often changes: a figure, a negation, a claim made firmer, a comparison that may have
 flipped («outperform» -> «outperformed by»), a limit on a figure that is gone («less than
 0.5%» -> «0.5%»), the same figures with another result (a unit, a rise for a fall, two values
-that changed places), another procedure (an «only» gone, «before» for «after»), a dropped or added sentence. Read every pair. The model drops currency
+that changed places), another procedure (an «only» gone, «before» for «after»), another scope («some» -> «all», «must» -> «should»,
+«associated with» -> «causes»), a quotation that is not word for word, a dropped or added
+sentence. Read every pair: the flags are word lists, and miss more than half of the errors they were
+not written for ([evidence](references/evidence.md) §2o). The model drops currency
 signs as it drops `%`; `rewrite.py` puts both back («$150 billion»), and writes figures and
 spelling as the original does («18,4 %», not «18.4%»; «coste», not «costo»). `check.py`
 also names the Spanish words that lost their accent.
@@ -501,7 +505,7 @@ No. It changes who wrote the sentences and their rhythm, not the spelling.
 Three of four essays reached 0% in Grammarly, and the latest one passes Grammarly, GPTZero
 and ZeroGPT at once. The pieces that can be deterministic are (the joining is seeded;
 ZeroGPT gives the same score for the same text), output that copies the original is
-refused, and 239 tests run on every change on Ubuntu, macOS and Windows. Detectors drift
+refused, and 245 tests run on every change on Ubuntu, macOS and Windows. Detectors drift
 over time, which is why every session carries controls.
 
 **Does the selection step send my text anywhere?**
@@ -556,8 +560,8 @@ humanizar-es/
 │   ├── convert.py           PDF to text, text to PDF, LaTeX and Word to PDF
 │   └── join.py              stage 3: rebuild the rhythm of each paragraph
 ├── examples/                worked examples in Spanish and English
-├── references/              every measurement, and how to measure
-└── tests/                   239 tests on Ubuntu, macOS and Windows (no network, no model)
+├── references/              every measurement, how to measure, and what the literature says
+└── tests/                   245 tests on Ubuntu, macOS and Windows (no network, no model)
 ```
 
 The old script names (`hip.py`, `unir.py`, `verificar_fidelidad.py`, `instalar_hip.py`)

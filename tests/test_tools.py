@@ -598,6 +598,123 @@ class Check(unittest.TestCase):
                 ("Results may change from March to May.", "Results may vary between March and May.")):
             self.assertEqual(check.method_changes(a, b), [], a)
 
+    def test_a_sentence_that_says_more_than_the_authors_did(self):
+        """One word, every figure and hedge in place: the planted changes of Kaliutau 2026 and
+        the unsupported claims of Zhang 2026. «Almost all», «consumption», «should»,
+        «always» and «lead to» are real tries."""
+        for a, b, what in (
+                ("Operators often mistake a stop for a failure.", "Operators always mistake a stop for a failure.",
+                 "«often» became «always»"),
+                ("The controller stops some machines at noon.", "The controller stops all machines at noon.",
+                 "«some» became «all»"),
+                ("Most studies ignore solar power.", "All studies ignore solar power.", "«most» became «all»"),
+                ("In most of the simulated weeks it moved some machines.",
+                 "In almost all the weeks simulated, it moved some machines.", "«most» became «almost all»"),
+                ("Low buffers were associated with higher energy costs.",
+                 "Low buffers were associated with increased energy consumption.", "«costs» became «consumption»"),
+                ("The buffer is rarely full.", "The buffer is often full.", "«rarely» became «often»"),
+                ("Operators must be able to override it.", "Operators should be able to override it.",
+                 "«must» became «should»"),
+                ("Lower prices were associated with higher demand.", "Lower prices caused higher demand.",
+                 "«associated» became «caused»"),
+                ("We propose a controller for the plant.", "We propose the first controller for the plant.",
+                 "«the first» is new"),
+                ("This is one of the first studies of it.", "This is the first study of it.",
+                 "«one of the first» became «first»"),
+                ("It usually kept the output within 1%.", "It always kept the output within 1%.",
+                 "«usually» became «always»"),
+                ("The film showed potent activity.", "The film showed unprecedented activity.",
+                 "«unprecedented» is new"),
+                ("El controlador apaga algunas máquinas.", "El controlador apaga todas las máquinas.",
+                 "«algunas» became «todas»"),
+                ("Los operarios deben llevar guantes.", "Los operarios pueden llevar guantes.",
+                 "«deben» became «pueden»"),
+                ("Los precios bajos se asocian con más demanda.", "Los precios bajos causan más demanda.",
+                 "«asocian» became «causan»"),
+                ("We did not consider battery degradation, which could offset part of the savings.",
+                 "We did not account for battery degradation, which may lead to partial savings.",
+                 "«offset» became «lead to»")):
+            self.assertEqual(check.scope_changes(a, b), [what], a)
+
+    def test_the_same_scope_in_other_words(self):
+        for a, b in (
+                ("Operators often mistake a stop for a failure.", "Operators frequently mistake a stop for a failure."),
+                ("Most studies ignore solar power.", "The majority of studies ignore solar power."),
+                ("Almost all plants use a fixed tariff.", "Nearly every plant uses a fixed tariff."),
+                ("The energy bill was lower.", "The cost of energy was lower."),
+                ("It grew over the past several years.", "It grew over the last few years."),
+                ("Several authors, all of them engineers, agree.", "Several engineers agree."),
+                ("Not all plants can pay for it.", "Some plants cannot pay for it."),
+                ("The operator must not open the valve.", "The operator may not open the valve."),
+                ("The model must be retrained.", "The model needs to be retrained."),
+                ("The first step is to clean the data.", "Cleaning the data is the first step."),
+                ("First, the data were cleaned.", "The first step was to clean the data."),
+                ("Lower prices were associated with higher demand.", "Lower prices were linked to higher demand."),
+                ("The most accurate model is DDQN.", "DDQN is the model with the highest accuracy."),
+                ("La mayoría de los estudios la ignora.", "La mayor parte de los estudios la ignora."),
+                ("El modelo debe reentrenarse.", "Hay que reentrenar el modelo."),
+                ("Los precios suelen subir en invierno.", "En invierno los precios normalmente suben.")):
+            self.assertEqual(check.scope_changes(a, b), [], a)
+
+    def test_an_age_over_60_is_not_one_under_60(self):
+        """«Over» and «under» were limits only beside a % or a currency sign."""
+        a, b = "The drug was given to women over 60.", "Women under 60 received the drug."
+        self.assertEqual(check.bounds_flipped(a, b), ["«over 60» became «under 60»"])
+        self.assertEqual(check.bound_changes(a, b), ["«over 60» became «under 60»"])
+        for a, b in (("The cost over 24 h was low.", "The cost within 24 h was low."),
+                     ("It was averaged over 10 runs.", "It was averaged across 10 runs."),
+                     ("Plants with less than 100 kW.", "Plants with under 100 kW.")):
+            self.assertEqual(check.bounds_flipped(a, b), [], a)
+
+    def test_a_unit_is_its_prefix_its_case_and_what_it_is_divided_by(self):
+        for a, b, what in (
+                ("The pulse lasted 100 µs.", "The pulse lasted 100 s.", "«100 μs» became «100 s»"),
+                ("The dose was 5 µg.", "The dose was 5 mg.", "«5 μg» became «5 mg»"),
+                ("Its IC50 was 12 nM.", "Its IC50 was 12 mg/mL.", "«12 nM» became «12 mg/mL»"),
+                ("We used 5 nM of dye.", "We used 5 nm of dye.", "«5 nM» became «5 nm»"),
+                ("The load is 12 MW.", "The load is 12 mW.", "«12 MW» became «12 mW»"),
+                ("The capacity is 150.3 mAh/g.", "The capacity is 150.3 Ah/g.", "«150.3 mAh/g» became «150.3 Ah/g»"),
+                ("The dose was 5 mg/kg.", "The dose was 5 g/kg.", "«5 mg/kg» became «5 g/kg»"),
+                # a figure that opens the text was never looked at: "" is in every string
+                ("12 h later it stopped.", "12 s later it stopped.", "«12 h» became «12 s»")):
+            self.assertEqual(check.unit_changes(a, b), [what], a)
+        for a, b in (
+                ("The capacity was 150 mAh g⁻¹.", "The capacity was 150 mAh/g."),
+                ("The use was 3 kWh/day.", "It used 3 kWh a day."),
+                ("Films of 20 μm were used.", "We used 20 micrometer films."),
+                ("It failed 5 times, 3 a day.", "It failed 5 times, 3 days in a row."),
+                ("The speed was 5 m/s.", "It moved at 5 meters per second.")):
+            self.assertEqual(check.unit_changes(a, b), [], a)
+
+    def test_a_quotation_stays_word_for_word_and_in_quotation_marks(self):
+        a = 'Ruiz (2022) calls it "a hedge against price volatility rather than a source of savings".'
+        for b in ("Ruiz (2022) calls it “a hedge against price volatility rather than a source of savings.”",
+                  "Ruiz (2022) calls it «a hedge against price volatility rather than a source of savings»."):
+            self.assertEqual(check.quote_changes(a, b), [], b)
+        self.assertEqual(check.quote_changes(a, a.replace("volatility", "swings")),
+                         ["«a hedge against price volatility rather…» is not word for word"])
+        self.assertEqual(check.quote_changes(a, a.replace('"', "")),
+                         ["«a hedge against price volatility rather…» lost its quotation marks"])
+
+    def test_scope_and_quotations_reach_both_reports(self):
+        original = ('Some plants store energy at noon. All of the plants sell it at night. '
+                    'Ruiz calls storage "a hedge against price volatility" in general.\n')
+        rewritten = ('All plants store energy at noon. Some of the plants sell it at night. '
+                     'Ruiz calls storage a hedge against price volatility in general.\n')
+        with tempfile.TemporaryDirectory() as tmp:
+            a, b = os.path.join(tmp, "a.txt"), os.path.join(tmp, "b.txt")
+            for path, body in ((a, original), (b, rewritten)):
+                with open(path, "w", encoding="utf-8") as fh:
+                    fh.write(body)
+            sheet = run(sys.executable, script("review.py"), a, b).stdout
+            # over the paragraph «some» and «all» cancel out; sentence by sentence they do not
+            self.assertIn("SCOPE «some» became «all»", sheet)
+            self.assertIn("SCOPE «all» became «some»", sheet)
+            self.assertIn("QUOTE «a hedge against price volatility» lost its quotation marks", sheet)
+            r = run(sys.executable, script("check.py"), a, b)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("QUOTATIONS that changed", r.stdout)
+
     def test_the_review_sheet_shows_what_only_the_paragraph_shows(self):
         original = ("First, the battery was charged to half. Next, the controller chose one action. "
                     "Finally, the daily bill was computed.\n")

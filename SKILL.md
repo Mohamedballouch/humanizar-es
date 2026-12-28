@@ -2,7 +2,7 @@
 name: humanize-research
 description: Rewrites AI-generated text and research papers (English or Spanish) so AI detectors read it as human, saying exactly the same thing: every figure, citation and quotation kept. A local base model without chat training (Qwen3-4B-Base + HIP, llama.cpp) rewrites each paragraph; scripts guard fidelity (concepts, figures, quotes, references, links, LaTeX placeholders), rebuild the rhythm (join.py --pauses 2), flag AI tells (tells.py) and select candidates for what a detector still flags. Measured at 0% in Grammarly, 0% in ZeroGPT and 0% AI in GPTZero on a test essay. Takes text, Markdown, LaTeX papers, Word theses and reports (.docx) and PDF (convert.py). Use when asked to "humanize" text or a paper, "make it not detectable as AI", "pass Grammarly/GPTZero/Turnitin", "remove AI tells", or in Spanish "humaniza este texto", "que no lo detecte el detector de IA".
 metadata:
-  version: "5.14.0"
+  version: "5.15.0"
   languages: en, es
   evidence: references/evidence.md
 ---
@@ -316,13 +316,28 @@ same figures** (RESULT: a unit, a rise for a fall, significant or not, two value
 around them that changed places; «p < 0.001» -> «p = 0.001» is a LIMIT), **another
 procedure** (METHOD: an «only» or an «unless» gone, «before» for «after», «every 1,000 steps»
 that is once, another month, the steps in another order; a real run dropped the «only» of
-«only the MILP benchmark respects the limit»),
-a claim made firmer (a hedge like «may» dropped, «significant» or «demonstrates» added), a
+«only the MILP benchmark respects the limit»), **another scope** (SCOPE: «some» -> «all»,
+«usually» -> «always», «must» -> «should», «associated with» -> «causes», «energy costs» ->
+«energy consumption», «one of the first» -> «the first»; real runs did three of these), a
+quotation reworded or without its marks (QUOTE), a claim made firmer (a hedge like «may» dropped, «significant» or «demonstrates» added), a
 concept or an acronym's definition missing, a sentence dropped or added, a pair with
 little in common, a pair copied word for word. On four real runs of a journal abstract it
 flagged every error but a garbled sentence and a role swap, so **read every pair**,
-flagged first. A flagged pair of a paragraph rewritten in parts names the `--part` command
-that redoes it. Typical slips:
+flagged first. The flags are word lists: of twenty errors written to test them, they saw
+eight. For each sentence, ask what a flag cannot:
+
+1. Is it about the same thing, and is each value still the same thing's?
+2. Under the same conditions (who, where, when, with what)?
+3. As sure as the author: «may», «roughly», «in our data»?
+4. As much, as often, as binding: some, most, all; can, should, must?
+5. Is a cause a cause, and an association an association?
+6. Does what works against something still work against it? («Battery degradation could offset
+   part of the savings» came back as «may lead to partial savings».)
+
+Changes of one word are the ones a reader approves, the more so when the rest of the paragraph
+was reworded too, and here all of it is ([literature](references/literature.md)). Compare each
+sentence with its own original, not the paragraph as a whole. A flagged pair of a paragraph
+rewritten in parts names the `--part` command that redoes it. Typical slips:
 
 - a changed detail ("many" → "the majority"; "physical office" → "fixed schedule");
 - an inverted or overstated idea ("were forced to work from home" where it said "split
@@ -531,14 +546,16 @@ risk before proceeding.
 - `scripts/review.py` — step 6: each sentence of the original beside the rewrite's, flagged
 - `scripts/fix.py` — step 6: a fix of one to three words in one paragraph, in any format;
   `--log` lists the fixes made
-- `scripts/check.py` — concepts, negations, figures (counted), their limits and currency
-  signs, original against version
+- `scripts/check.py` — concepts, negations, figures (counted), their limits, units and currency
+  signs, quotations and scope, original against version
 - `scripts/latex.py` — LaTeX papers: what is prose, placeholders for math and commands
 - `scripts/word.py` — Word files: what is prose, placeholders for formatting and fields
 - `scripts/convert.py` — PDF to text, text to PDF, LaTeX to PDF, Word to PDF
 - `scripts/blocks.py` — paragraphs and Markdown blocks (code, tables, lists), shared by all
 - `scripts/tells.py` — steps 6 and 9: tells of AI writing per paragraph, what to regenerate
 - `references/evidence.md` — every measurement
+- `references/literature.md` — what twelve papers say about base-model rewriting, detectors and
+  fidelity, and what each changed here
 - `references/slop-patterns.md` — step 4a: the 26 patterns to edit out, and the rules
 - `references/detectors.md` — how to measure in Grammarly, GPTZero, ZeroGPT and Originality.ai, with controls
 - `examples/` — worked examples in English and Spanish, and a LaTeX paper with its PDF
