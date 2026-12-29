@@ -2,7 +2,7 @@
 name: humanize-research
 description: Rewrites AI-generated text and research papers (English or Spanish) so AI detectors read it as human, saying exactly the same thing: every figure, citation and quotation kept. A local base model without chat training (Qwen3-4B-Base + HIP, llama.cpp) rewrites each paragraph; scripts guard fidelity (concepts, figures, quotes, references, links, LaTeX placeholders), rebuild the rhythm (join.py --pauses 2), flag AI tells (tells.py) and select candidates for what a detector still flags. Measured at 0% in Grammarly, 0% in ZeroGPT and 0% AI in GPTZero on a test essay. Takes text, Markdown, LaTeX papers, Word theses and reports (.docx) and PDF (convert.py). Use when asked to "humanize" text or a paper, "make it not detectable as AI", "pass Grammarly/GPTZero/Turnitin", "remove AI tells", or in Spanish "humaniza este texto", "que no lo detecte el detector de IA".
 metadata:
-  version: "5.15.0"
+  version: "5.15.1"
   languages: en, es
   evidence: references/evidence.md
 ---
@@ -158,8 +158,10 @@ fails here with its error; if something is missing, it says so.
    `.exe`. **Without brew or winget** (a Linux server, a cloud or sandboxed session),
    `python3 <skill>/scripts/install_model.py --build-llama` clones llama.cpp and builds it
    from source into the model folder, where `rewrite.py` finds it. It needs git, cmake and a
-   C++ compiler (it says which are missing) and takes about 5 minutes on 4 cores: ask
-   first, and run it in the background if your environment cuts long commands.
+   C++ compiler (it says which are missing) and takes about 10 minutes on 4 cores: ask
+   first, and run it in the background if your environment cuts long commands. If a script
+   stops with «seems to be built for another CPU» (a cloud session that woke up on another
+   machine), run the same line again: it builds it again.
 2. **The model** (`Qwen3-4B-Base.Q8_0.gguf` and `hip-qwen3-4b-base.gguf`): if missing,
    **ask permission** (~4.6 GB) and let `install_model.py` download it. If the user already
    has Qwen3-4B-Base as a `.gguf` (any quantization), set `HUMANIZE_BASE_MODEL` to that file

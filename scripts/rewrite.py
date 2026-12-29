@@ -159,7 +159,7 @@ def clean_output(lead, generated):
 HOW_TO_INSTALL_LLAMA = ("On macOS or Linux: brew install llama.cpp. On Windows: winget install "
                         "llama.cpp and open a new terminal. Without brew or winget (a Linux server, "
                         "a cloud session): python3 scripts/install_model.py --build-llama builds it "
-                        "from source (git, cmake and a C++ compiler; about 5 minutes on 4 cores). "
+                        "from source (git, cmake and a C++ compiler; about 10 minutes on 4 cores). "
                         "If it is already installed in another folder, put its path in the "
                         "HUMANIZE_LLAMA variable.")
 
@@ -204,6 +204,30 @@ def llama_binary():
 
 class LlamaError(RuntimeError):
     """llama.cpp exited with an error: a setup problem, not a bad paragraph."""
+
+
+class WrongCPU(LlamaError):
+    """llama.cpp stopped at an instruction this CPU does not have."""
+
+
+# An illegal instruction: the signal, the same one through a shell, and Windows' code.
+WRONG_CPU_CODES = (-4, 132, 0xC000001D)
+
+
+def is_built_here():
+    """True if the llama.cpp in use is the one --build-llama built in the model folder."""
+    built = built_binary("llama-completion")
+    return bool(built) and llama_binary() == built
+
+
+def wrong_cpu_message(llama, built_here):
+    return (f"{llama} seems to be built for another CPU: it stopped at an instruction this one "
+            "does not have. " +
+            ("A cloud session or a container can wake up on another machine. Build it again: "
+             "python3 scripts/install_model.py --build-llama (about 10 minutes on 4 cores)."
+             if built_here else
+             "Update or reinstall llama.cpp, or put the path of another one in the HUMANIZE_LLAMA "
+             "variable."))
 
 
 def context_size(paragraph, generated):
@@ -404,6 +428,8 @@ def _run_llama(prompt_file, paragraph, threads, temperature):
                        stdin=subprocess.DEVNULL, **extra)
     # A failing llama.cpp used to look like a «truncated» try, six times per paragraph. Output
     # with a bad exit code is still used: some builds crash on exit after generating.
+    if r.returncode in WRONG_CPU_CODES and not r.stdout.strip():
+        raise WrongCPU(wrong_cpu_message(llama, is_built_here()))
     if r.returncode != 0 and not r.stdout.strip():
         tail = "\n".join((r.stderr or "").strip().splitlines()[-6:])
         raise LlamaError(f"llama.cpp exited with code {r.returncode}:\n{tail}")
@@ -782,8 +808,9 @@ def main():
     try:
         return run_paragraphs(args, kept_frame or frame, paragraphs, kept, only, concepts, lang)
     except LlamaError as e:
-        print(f"ERROR: {e}\nThe paragraphs finished before it are saved in {args.output}. "
-              "Check that llama.cpp runs: " + HOW_TO_INSTALL_LLAMA, file=sys.stderr)
+        print(f"ERROR: {e}\nThe paragraphs finished before it are saved in {args.output}."
+              + ("" if isinstance(e, WrongCPU)  # it says what to do
+                 else " Check that llama.cpp runs: " + HOW_TO_INSTALL_LLAMA), file=sys.stderr)
         return 2
     finally:
         if SERVER is not None:

@@ -1,5 +1,21 @@
 # Changelog
 
+## 5.15.1 — December 29, 2026
+
+**A cloud session that wakes up on another CPU**
+
+`--build-llama` compiled llama.cpp for the CPU it ran on. A cloud container came back five days
+later on a machine without some of its instructions (AMX, BF16), and every rewrite died with
+«llama.cpp exited with code -4». Running `--build-llama` again answered «llama.cpp is already there».
+
+- **On Linux the build fits any CPU**: llama.cpp's CPU code is compiled once per family of CPUs,
+  and the right one is picked as it starts. It takes 9 minutes on 4 cores instead of 4.5. A
+  compiler too old for that builds for its own CPU, as before, and the installer says so.
+- **`--build-llama` tests the one already there** and builds it again if this CPU cannot run it. In
+  place, so a build made by hand for a GPU keeps its options.
+- **The error says what happened** and what to do, by whose build it is: «seems to be built for
+  another CPU», in `rewrite.py` and in `install_model.py`.
+
 ## 5.15.0 — December 28, 2026
 
 **What the literature says, and what a discussion section claims** (references/literature.md, evidence §2o and §2p)

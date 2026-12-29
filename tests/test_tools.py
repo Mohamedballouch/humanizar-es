@@ -3904,6 +3904,153 @@ class Installer(unittest.TestCase):
             with open(src + "-build.log", encoding="utf-8") as fh:
                 self.assertIn("$ git clone", fh.read())
 
+    ILLEGAL_INSTRUCTION = ("import os, signal\n"
+                           "if os.name == 'nt':\n"
+                           "    os._exit(-1073741795)\n"
+                           "os.kill(os.getpid(), signal.SIGILL)\n")
+
+    def build_with(self, tmp, run, any_cpu=True, **kw):
+        """build_llama() with the model folder in tmp and no llama.cpp on the PATH: what it
+        returned and what it printed."""
+        import contextlib
+        import io
+        import install_model
+        from unittest import mock
+        empty = os.path.join(tmp, "empty-path")
+        os.makedirs(empty, exist_ok=True)
+        env = {"PATH": empty, "HUMANIZE_LLAMA": "", "HUMANIZAR_LLAMA": "", "LOCALAPPDATA": empty}
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, env), contextlib.redirect_stdout(out), \
+                mock.patch.object(install_model.rewrite, "MODEL_DIR", tmp), \
+                mock.patch.object(install_model, "missing_build_tools", lambda: []), \
+                mock.patch.object(install_model, "ANY_CPU", any_cpu):
+            return install_model.build_llama(run=run, **kw), out.getvalue()
+
+    @staticmethod
+    def fake_build(src, ran, fails=lambda cmd: False):
+        """Stands in for git and cmake: notes each command, and the last one leaves a tool."""
+        def step(cmd, **kw):
+            ran.append(cmd)
+            if fails(cmd):
+                return subprocess.CompletedProcess(cmd, 1)
+            if cmd[:2] == ["cmake", "--build"]:
+                os.makedirs(os.path.join(src, "build", "bin"), exist_ok=True)
+                open(os.path.join(src, "build", "bin", "llama-completion"), "w").close()
+            return subprocess.CompletedProcess(cmd, 0)
+        return step
+
+    def test_build_llama_on_linux_fits_whatever_cpu_it_wakes_up_on(self):
+        """A cloud container restarted on another machine: a build for the CPU it was made on
+        died there with an illegal instruction, on every paragraph."""
+        for any_cpu in (True, False):
+            with tempfile.TemporaryDirectory() as tmp:
+                src, ran = os.path.join(tmp, "llama.cpp"), []
+                built, _ = self.build_with(tmp, self.fake_build(src, ran), any_cpu)
+                self.assertTrue(built)
+                self.assertEqual(len(ran), 3)
+                for flag in ("-DGGML_NATIVE=OFF", "-DGGML_BACKEND_DL=ON",
+                             "-DGGML_CPU_ALL_VARIANTS=ON"):
+                    self.assertEqual(flag in ran[1], any_cpu, flag)
+
+    def test_a_compiler_that_cannot_build_for_every_cpu_builds_for_this_one(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src, ran = os.path.join(tmp, "llama.cpp"), []
+            first_build = lambda cmd: cmd[:2] == ["cmake", "--build"] and len(ran) == 3
+            built, said = self.build_with(tmp, self.fake_build(src, ran, first_build))
+            self.assertEqual(built, os.path.join(src, "build", "bin", "llama-completion"))
+            self.assertEqual(len(ran), 5)
+            for flag in ("-DGGML_NATIVE=ON", "-DGGML_BACKEND_DL=OFF", "-DGGML_CPU_ALL_VARIANTS=OFF"):
+                self.assertIn(flag, ran[3])  # the first try left the opposite in cmake's cache
+            self.assertIn("--clean-first", ran[4])
+            self.assertIn("for this CPU only", said)
+
+    def test_a_clone_that_fails_is_not_tried_as_another_build(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src, ran = os.path.join(tmp, "llama.cpp"), []
+            built, said = self.build_with(tmp, self.fake_build(src, ran, lambda cmd: True))
+            self.assertIsNone(built)
+            self.assertEqual([cmd[0] for cmd in ran], ["git"])
+            self.assertIn("ERROR: the build did not make llama-completion", said)
+
+    def test_a_rebuild_compiles_everything_again_in_place(self):
+        """In place: a build someone made with -DGGML_VULKAN=ON keeps it in cmake's cache."""
+        with tempfile.TemporaryDirectory() as tmp:
+            src, ran = os.path.join(tmp, "llama.cpp"), []
+            os.makedirs(os.path.join(src, ".git"))
+            os.makedirs(os.path.join(src, "build", "bin"))
+            cache = os.path.join(src, "build", "CMakeCache.txt")
+            for path in (cache, os.path.join(src, "build", "bin", "llama-completion")):
+                open(path, "w").close()
+            built, _ = self.build_with(tmp, self.fake_build(src, ran))
+            self.assertEqual((bool(built), ran), (True, []))  # already there
+            built, _ = self.build_with(tmp, self.fake_build(src, ran), rebuild=True)
+            self.assertTrue(built)
+            self.assertEqual([cmd[0] for cmd in ran], ["cmake", "cmake"])
+            self.assertIn("--clean-first", ran[1])
+            self.assertTrue(os.path.isfile(cache))
+
+    def test_a_rebuild_that_fails_does_not_pass_off_the_old_build_as_new(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src, ran = os.path.join(tmp, "llama.cpp"), []
+            os.makedirs(os.path.join(src, ".git"))
+            os.makedirs(os.path.join(src, "build", "bin"))
+            open(os.path.join(src, "build", "bin", "llama-completion"), "w").close()
+            built, said = self.build_with(tmp, self.fake_build(src, ran, lambda cmd: True),
+                                          rebuild=True)
+            self.assertIsNone(built)
+            self.assertIn("ERROR: the build did not make llama-completion", said)
+
+    def test_a_llama_made_for_another_cpu_is_named_as_such(self):
+        """«exited with code -4» said nothing, and what to do depends on whose build it is."""
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = os.path.join(tmp, "llama.py")
+            with open(fake, "w", encoding="utf-8") as fh:
+                fh.write(self.ILLEGAL_INSTRUCTION)
+            text = os.path.join(tmp, "a.txt")
+            with open(text, "w", encoding="utf-8") as fh:
+                fh.write("The small town hosts a market every Saturday morning in the square.\n")
+            for f in (rewrite.BASE, rewrite.ADAPTER):
+                open(os.path.join(tmp, f), "w").close()
+            env = dict(os.environ, HUMANIZE_MODEL_DIR=tmp, HUMANIZE_LLAMA=fake, HUMANIZE_SERVER="")
+            r = run(sys.executable, os.path.join(SCRIPTS, "rewrite.py"), text, "-o",
+                    os.path.join(tmp, "b.txt"), env=env)
+            self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+            self.assertIn("built for another CPU", r.stderr)
+            self.assertIn("HUMANIZE_LLAMA", r.stderr)
+            self.assertNotIn("--build-llama", r.stderr)  # not a build of ours to redo
+        self.assertIn("install_model.py --build-llama", rewrite.wrong_cpu_message("x", True))
+
+    def test_build_llama_redoes_a_build_made_for_another_cpu(self):
+        """It answered «llama.cpp is already there» and left the one that crashes."""
+        import contextlib
+        import io
+        import install_model
+        from unittest import mock
+        redone, tries = [], []
+
+        def paragraph(sentence, **kw):
+            tries.append(sentence)
+            if not redone:
+                raise rewrite.WrongCPU("built for another CPU")
+            return "A market is held in the small town each Saturday."
+
+        def smoke(ours, rebuild):
+            redone.clear(), tries.clear()
+            out = io.StringIO()
+            with mock.patch.object(install_model.rewrite, "rewrite_paragraph", paragraph), \
+                    mock.patch.object(install_model.rewrite, "is_built_here", lambda: ours), \
+                    contextlib.redirect_stdout(out):
+                return install_model.smoke_test(rebuild), out.getvalue()
+
+        code, said = smoke(True, lambda: redone.append(1) or "llama-completion")
+        self.assertEqual((code, len(redone), len(tries)), (0, 1, 2), said)
+        code, said = smoke(True, lambda: None)  # the build failed, and said why
+        self.assertEqual((code, len(tries)), (1, 1), said)
+        for ours, rebuild in ((True, None), (False, lambda: redone.append(1))):
+            code, said = smoke(ours, rebuild)  # without --build-llama, or Homebrew's
+            self.assertEqual((code, len(redone)), (1, 0), said)
+            self.assertIn("ERROR: built for another CPU", said)
+
     def test_build_llama_says_what_is_missing_and_shows_a_failed_step(self):
         import contextlib
         import io
