@@ -209,15 +209,18 @@ The installer checks every file against its sha256 and resumes if the download i
 **No brew or winget?** On a Linux server, in a container or in a cloud session (Claude Code
 on the web, Codex cloud…), let the installer build llama.cpp from source into the model
 folder, where the scripts find it. It needs git, cmake and a C++ compiler (`sudo apt install
-git cmake build-essential` on Ubuntu) and takes about 5 minutes on 4 cores (measured: 4.5
-minutes and 385 MB, clone included):
+git cmake build-essential` on Ubuntu) and takes about 10 minutes on 4 cores (measured: 9
+minutes and 440 MB, clone included):
 
 ```bash
 python3 scripts/install_model.py --build-llama            # --llama-ref v1.2.0 pins a version
 ```
 
 It builds `llama-completion` and `llama-server` for the CPU; the log goes next to it
-(`~/.cache/humanizar-es/hip/llama.cpp-build.log`). For a GPU, run its two cmake lines by
+(`~/.cache/humanizar-es/hip/llama.cpp-build.log`). On Linux the build fits any CPU, because a
+cloud session can wake up on another machine. If a build made before 5.15.1 (or by an old
+compiler, for one CPU only) stops with «seems to be built for another CPU», run the same line
+again: it tests the one there and builds it again. For a GPU, run its two cmake lines by
 hand with the flag from «Have a GPU?» below.
 
 **Behind a firewall or in a sandbox.** The installer reaches `huggingface.co` and the
@@ -505,7 +508,7 @@ No. It changes who wrote the sentences and their rhythm, not the spelling.
 Three of four essays reached 0% in Grammarly, and the latest one passes Grammarly, GPTZero
 and ZeroGPT at once. The pieces that can be deterministic are (the joining is seeded;
 ZeroGPT gives the same score for the same text), output that copies the original is
-refused, and 245 tests run on every change on Ubuntu, macOS and Windows. Detectors drift
+refused, and 252 tests run on every change on Ubuntu, macOS and Windows. Detectors drift
 over time, which is why every session carries controls.
 
 **Does the selection step send my text anywhere?**
@@ -561,7 +564,7 @@ humanizar-es/
 │   └── join.py              stage 3: rebuild the rhythm of each paragraph
 ├── examples/                worked examples in Spanish and English
 ├── references/              every measurement, how to measure, and what the literature says
-└── tests/                   245 tests on Ubuntu, macOS and Windows (no network, no model)
+└── tests/                   252 tests on Ubuntu, macOS and Windows (no network, no model)
 ```
 
 The old script names (`hip.py`, `unir.py`, `verificar_fidelidad.py`, `instalar_hip.py`)

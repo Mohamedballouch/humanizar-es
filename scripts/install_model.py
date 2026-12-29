@@ -11,7 +11,9 @@ Needs llama.cpp:
   Windows:          winget install llama.cpp   (and open a new terminal afterwards)
   no brew or winget (a Linux server, a cloud session): --build-llama clones llama.cpp and
   builds llama-completion and llama-server from source into the model folder (git, cmake
-  and a C++ compiler; about 5 minutes on 4 cores). rewrite.py finds them there.
+  and a C++ compiler; about 10 minutes on 4 cores). rewrite.py finds them there. On Linux
+  the build fits any CPU, because a cloud session can wake up on another machine; run again,
+  --build-llama redoes a build that this CPU cannot run.
 
 Already have Qwen3-4B-Base? Point HUMANIZE_BASE_MODEL at its .gguf (any quantization):
 only the 280 MB adapter is downloaded, and the file is checked to be Qwen3-4B. A model in
@@ -328,29 +330,42 @@ def missing_build_tools():
     return [what for what, names in tools if not any(shutil.which(n) for n in names)]
 
 
-def build_commands(src, jobs, ref=None):
-    """Clone llama.cpp (unless src already holds a clone) and build the two tools the skill
-    runs, for the CPU. To build for a GPU, add -DGGML_VULKAN=ON or -DGGML_CUDA=ON to the
-    first cmake line and run the two cmake lines by hand (README, «Have a GPU?»)."""
-    cmds = []
-    if not os.path.isdir(os.path.join(src, ".git")):
-        cmds.append(["git", "clone", "--depth", "1"] + (["--branch", ref] if ref else [])
-                    + [LLAMA_REPO, src])
+# Linux servers, containers and cloud sessions are what --build-llama is for, and the ones
+# whose disk can wake up on another CPU.
+ANY_CPU = sys.platform.startswith("linux")
+
+
+def clone_command(src, ref=None):
+    return (["git", "clone", "--depth", "1"] + (["--branch", ref] if ref else [])
+            + [LLAMA_REPO, src])
+
+
+def build_commands(src, jobs, any_cpu=None, again=False):
+    """Build the two tools the skill runs, for the CPU. To build for a GPU, add
+    -DGGML_VULKAN=ON or -DGGML_CUDA=ON to the first line and run both by hand (README, «Have
+    a GPU?»). any_cpu: True builds the CPU code once per family of CPUs and llama.cpp picks
+    one as it starts; False, for this CPU alone (llama.cpp's own default); None leaves the
+    default unsaid. again: compile what is already compiled, which make would keep (the
+    flags are the same, «-march=native», but not the CPU)."""
     build = os.path.join(src, "build")
-    cmds.append(["cmake", "-S", src, "-B", build, "-DCMAKE_BUILD_TYPE=Release",
-                 "-DLLAMA_CURL=OFF", "-DLLAMA_BUILD_TESTS=OFF"])
-    cmds.append(["cmake", "--build", build, "--config", "Release", "-j", str(jobs),
-                 "--target", "llama-completion", "llama-server"])
-    return cmds
+    kind = [] if any_cpu is None else [
+        "-DGGML_NATIVE=" + ("OFF" if any_cpu else "ON"),
+        "-DGGML_BACKEND_DL=" + ("ON" if any_cpu else "OFF"),
+        "-DGGML_CPU_ALL_VARIANTS=" + ("ON" if any_cpu else "OFF")]
+    return [["cmake", "-S", src, "-B", build, "-DCMAKE_BUILD_TYPE=Release",
+             "-DLLAMA_CURL=OFF", "-DLLAMA_BUILD_TESTS=OFF"] + kind,
+            ["cmake", "--build", build, "--config", "Release", "-j", str(jobs)]
+            + (["--clean-first"] if again else [])
+            + ["--target", "llama-completion", "llama-server"]]
 
 
-def build_llama(ref=None, run=subprocess.run):
+def build_llama(ref=None, run=subprocess.run, rebuild=False):
     """llama.cpp built from source into the model folder, for a computer without brew or
-    winget: the llama-completion it built (or found already there), or None after saying
-    why not. The output of git and cmake goes to a log next to it, whose end is printed if
-    a step fails."""
+    winget: the llama-completion it built (or found already there, unless rebuild), or None
+    after saying why not. The output of git and cmake goes to a log next to it, whose end is
+    printed if a step fails. A compiler too old for some CPU builds for this one alone."""
     found = rewrite.llama_binary()
-    if found:
+    if found and not rebuild:
         print(f"llama.cpp is already there: {found}")
         return found
     missing = missing_build_tools()
@@ -365,16 +380,27 @@ def build_llama(ref=None, run=subprocess.run):
         print(f"ERROR: building llama.cpp needs about 1 GB free in {os.path.dirname(src)}.")
         return None
     log = src + "-build.log"
-    print(f"Building llama.cpp from source in {src}: about 5 minutes on 4 cores. "
+    print(f"Building llama.cpp from source in {src}: about 10 minutes on 4 cores. "
           f"Progress goes to {log}.", flush=True)
+    jobs = os.cpu_count() or 2
     with open(log, "w", encoding="utf-8", errors="replace") as fh:
-        for cmd in build_commands(src, os.cpu_count() or 2, ref):
-            print("  " + " ".join(cmd), flush=True)
-            fh.write("$ " + " ".join(cmd) + "\n")
-            fh.flush()
-            if run(cmd, stdout=fh, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL).returncode:
-                break
-    built = rewrite.built_binary("llama-completion")
+        def steps(cmds):
+            for cmd in cmds:
+                print("  " + " ".join(cmd), flush=True)
+                fh.write("$ " + " ".join(cmd) + "\n")
+                fh.flush()
+                if run(cmd, stdout=fh, stderr=subprocess.STDOUT,
+                       stdin=subprocess.DEVNULL).returncode:
+                    return False
+            return True
+        done = os.path.isdir(os.path.join(src, ".git")) or steps([clone_command(src, ref)])
+        if done:
+            done = steps(build_commands(src, jobs, True if ANY_CPU else None, rebuild))
+            if not done and ANY_CPU:
+                print("That did not build for every CPU (an old compiler cannot): building for "
+                      "this CPU only.", flush=True)
+                done = steps(build_commands(src, jobs, False, True))
+    built = rewrite.built_binary("llama-completion") if done else None
     if not built:
         with open(log, encoding="utf-8", errors="replace") as fh:
             tail = "".join(fh.readlines()[-15:])
@@ -384,12 +410,20 @@ def build_llama(ref=None, run=subprocess.run):
     return built
 
 
-def smoke_test():
-    """One short rewrite with the real model: 0 if llama.cpp runs it, 1 with its error."""
+def smoke_test(rebuild=None):
+    """One short rewrite with the real model: 0 if llama.cpp runs it, 1 with its error.
+    rebuild (--build-llama) builds the one in the model folder again if it was made for
+    another CPU, and the test is run once more."""
     sentence = "The small town hosts a market every Saturday morning in the main square."
     print("\nTesting one rewrite (10-60 s) ...", flush=True)
     try:
         out = rewrite.rewrite_paragraph(sentence, threads=4)
+    except rewrite.WrongCPU as e:
+        if rebuild and rewrite.is_built_here():
+            print("The llama.cpp in the model folder was built for another CPU: building it again.")
+            return smoke_test() if rebuild() else 1
+        print(f"ERROR: {e}")
+        return 1
     except rewrite.LlamaError as e:
         print(f"ERROR: the model is downloaded but llama.cpp could not run it.\n{e}")
         return 1
@@ -405,7 +439,8 @@ def main():
     ap.add_argument("--no-test", action="store_true", help="skip the test rewrite at the end")
     ap.add_argument("--build-llama", action="store_true",
                     help="no brew or winget? build llama.cpp from source into the model folder "
-                         "(git, cmake, a C++ compiler; about 5 minutes on 4 cores)")
+                         "(git, cmake, a C++ compiler; about 10 minutes on 4 cores); "
+                         "builds it again if this CPU cannot run the one there")
     ap.add_argument("--llama-ref", metavar="TAG",
                     help="with --build-llama: the llama.cpp tag or branch to build (default: "
                          "its latest commit). Delete the folder it built to build another")
@@ -480,7 +515,9 @@ def main():
     elif os.environ.get("HUMANIZE_SERVER"):
         print("WARNING: HUMANIZE_SERVER is set, but there is no llama-server next to "
               "llama-completion or on the PATH: every try runs llama-completion.")
-    return 0 if args.no_test else smoke_test()
+    if args.no_test:
+        return 0
+    return smoke_test((lambda: build_llama(rebuild=True)) if args.build_llama else None)
 
 
 if __name__ == "__main__":
